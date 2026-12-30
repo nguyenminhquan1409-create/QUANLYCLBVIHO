@@ -256,6 +256,9 @@
                 <span id="cloudSaveBadge" class="hidden text-xs font-bold px-2.5 py-1 rounded-full bg-green-50 text-green-700 border border-green-300">
                     ☁️ Đã lưu
                 </span>
+                <span id="sheetSyncBadge" class="hidden text-xs font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-300">
+                    📊 Sheet
+                </span>
                 <!-- NÚT DỮ LIỆU TỔNG CHỈ HIỆN CHO ADMIN VÀ KẾ TOÁN -->
                 <button id="btnMasterDataHeader" onclick="window.exportMasterDataExcel()" class="hidden bg-purple-700 hover:bg-purple-800 text-white text-xs font-extrabold px-3 py-1.5 rounded-lg shadow-sm transition items-center gap-1" title="Tải 1 file Excel gồm các Sheet dữ liệu tổng hợp (Chỉ Admin & Kế Toán)">
                     📦 DỮ LIỆU TỔNG
@@ -461,6 +464,7 @@
                 </div>
 
                 <div class="flex flex-wrap gap-1.5 items-center w-full xl:w-auto justify-end">
+                    <button onclick="window.openGoogleSheetSettingsModal()" class="bg-indigo-600 text-white px-3 py-1.5 rounded-md text-xs font-extrabold hover:bg-indigo-700 shadow-sm" title="Kết nối & tự động đồng bộ dữ liệu sang Google Sheet (Chỉ Admin)">📊 Đồng bộ Sheet</button>
                     <button onclick="window.openPaymentSettingsModal()" class="bg-pink-600 text-white px-3 py-1.5 rounded-md text-xs font-extrabold hover:bg-pink-700 shadow-sm" title="Cài đặt Mã QR Ngân Hàng & Tên, SĐT HLV Trưởng trên phiếu báo học phí">⚙️ Cài đặt QR & HLV Trưởng</button>
                     <button onclick="window.exportMasterDataExcel()" class="bg-purple-700 text-white px-3 py-1.5 rounded-md text-xs font-extrabold hover:bg-purple-800 shadow-sm" title="Tải 1 file Excel gồm đủ các Sheet dữ liệu tổng">📦 DỮ LIỆU TỔNG</button>
                     <button onclick="window.openExcelModal('admin')" class="bg-green-600 text-white px-3 py-1.5 rounded-md text-xs font-bold hover:bg-green-700 shadow-sm">📥 Nhập Excel Admin</button>
@@ -826,6 +830,52 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
         </div>
     </div>
 
+
+    <!-- ================= MODAL: KẾT NỐI ĐỒNG BỘ GOOGLE SHEET (CHỈ ADMIN) ================= -->
+    <div id="googleSheetSettingsModal" onclick="if(event.target === this) window.toggleModal('googleSheetSettingsModal', 'close')" class="hidden fixed inset-0 bg-gray-900 bg-opacity-75 overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
+        <div class="relative mx-auto p-5 border w-full max-w-lg shadow-2xl rounded-2xl bg-white">
+            <div class="flex justify-between items-center mb-4 border-b pb-2.5">
+                <h3 class="text-base font-extrabold text-indigo-700 uppercase">📊 Kết nối Đồng bộ Google Sheet</h3>
+                <button type="button" onclick="window.toggleModal('googleSheetSettingsModal', 'close')" class="text-gray-400 hover:text-gray-700 text-2xl font-bold">&times;</button>
+            </div>
+            <div class="space-y-3.5 text-sm">
+                <div class="bg-indigo-50 p-3 rounded-xl border border-indigo-200 text-xs text-indigo-900 leading-relaxed">
+                    Khi bật đồng bộ, mọi thao tác <b>điểm danh, học phí, lệ phí thi, cấp đai, thêm/sửa/xóa võ sinh</b> trên Web (cả điện thoại HLV & Kế toán) sẽ tự động gom và cập nhật sang Google Sheet sau ~1,5 giây.
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-gray-700 mb-1">Web App URL (từ Google Apps Script):</label>
+                    <input type="url" id="gsheetUrlInput" placeholder="https://script.google.com/macros/s/.../exec" class="w-full border border-gray-300 rounded-lg p-2 text-xs font-medium outline-none focus:border-indigo-600">
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 mb-1">Mã bảo mật (SECRET_TOKEN):</label>
+                        <input type="text" id="gsheetTokenInput" placeholder="VD: VIHO2026" class="w-full border border-gray-300 rounded-lg p-2 text-xs font-bold text-gray-900 outline-none focus:border-indigo-600">
+                    </div>
+                    <label class="inline-flex items-center gap-2 bg-gray-50 border border-gray-300 rounded-lg px-3 py-2 cursor-pointer select-none">
+                        <input type="checkbox" id="gsheetEnabledCheckbox" class="rounded text-indigo-600 w-4 h-4">
+                        <span class="text-xs font-bold text-gray-800">Bật tự động đồng bộ</span>
+                    </label>
+                </div>
+
+                <div id="gsheetStatusBox" class="text-xs font-semibold text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+                    Trạng thái: Chưa cấu hình
+                </div>
+
+                <div class="flex flex-wrap justify-between items-center gap-2 pt-3 border-t">
+                    <button type="button" onclick="window.triggerFullGoogleSheetSync()" class="px-3.5 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-xs font-extrabold shadow">
+                        🔄 Đồng bộ toàn bộ ngay
+                    </button>
+                    <div class="flex gap-2">
+                        <button type="button" onclick="window.toggleModal('googleSheetSettingsModal', 'close')" class="px-4 py-2 bg-gray-200 text-gray-800 rounded-lg text-xs font-bold">Đóng</button>
+                        <button type="button" onclick="window.saveGoogleSheetSettings()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow">💾 Lưu cấu hình</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- ================= MODAL: PHÓNG TO ẢNH KÈM THÔNG TIN HỒ SƠ VÕ SINH ================= -->
     <div id="photoPreviewModal" onclick="if(event.target === this) window.toggleModal('photoPreviewModal', 'close')" class="hidden fixed inset-0 bg-gray-900 bg-opacity-80 overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
         <div class="relative mx-auto border w-full max-w-md shadow-2xl rounded-2xl bg-white overflow-hidden">
@@ -1080,7 +1130,7 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
     <!-- ================= JAVASCRIPT ĐÃ TỐI ƯU HÓA ================= -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getDatabase, ref, set, get, onValue } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+        import { getDatabase, ref, set, get, update, remove, onValue } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
 
         // LOGO VECTOR CÁO VĨ HỒ TAEKWONDO NHÚNG TRỰC TIẾP (KHUNG VUÔNG 350x350 ĐỂ KHÔNG BAO GIỜ MÉO)
         const embeddedFoxLogo = "data:image/svg+xml;utf8," + encodeURIComponent(`
@@ -1154,6 +1204,7 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
         let accounts = [];
         let students = [];
         let deletedStudents = [];
+        let studentPhotosMap = {};
         let sortedStudentsCache = [];
         let filteredHLVIndices = [];
         let filteredTuitionIndices = [];
@@ -1163,18 +1214,292 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
         let isFirebaseStudentsReady = false;
         let isFirebaseAccountsReady = false;
         let isFirebaseDeletedReady = false;
+        let isFirebasePhotosReady = false;
         let lastKnownServerCount = 0;
         let searchDebounceTimer = null;
         let skipNextFirebaseRender = false;
         let mobileFeeSaveTimers = {};
 
-        // Khóa ghi đè toàn bộ danh sách nếu máy chủ chưa tải xong hoặc số lượng tụt bất thường
+        // Cấu hình đồng bộ tự động Google Sheet
+        let googleSheetConfig = JSON.parse(localStorage.getItem('clubGoogleSheetConfig') || 'null') || {
+            webAppUrl: "",
+            secretToken: "VIHO2026",
+            enabled: false
+        };
+        let sheetSyncQueue = [];
+        let sheetSyncTimer = null;
+        let lastSheetSyncText = "Chưa gửi lần nào";
+
+        function generateStudentId() {
+            return 'vs_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+        }
+
+        function ensureStudentId(st) {
+            if (st && !st.id) st.id = generateStudentId();
+            return st ? st.id : "";
+        }
+
+        function getStudentPhoto(st) {
+            if (!st) return "";
+            if (st.id && studentPhotosMap[st.id]) return studentPhotosMap[st.id];
+            return st.photo || "";
+        }
+
+        function cleanFeeMapForDB(feeMap) {
+            if (!feeMap || typeof feeMap !== 'object') return null;
+            const out = {};
+            for (const [mk, mv] of Object.entries(feeMap)) {
+                if (!mv || typeof mv !== 'object') continue;
+                const status = mv.status || "Chưa đóng";
+                const amount = (mv.amount || "").toString().trim();
+                const date = (mv.date || "").toString().trim();
+                const role = (mv.enteredByRole || "").toString().trim();
+                if (status === "Chưa đóng" && !amount && !date && !role) continue;
+                const rec = { status };
+                if (amount) rec.amount = amount;
+                if (date) rec.date = date;
+                if (role) rec.enteredByRole = role;
+                out[mk] = rec;
+            }
+            return Object.keys(out).length > 0 ? out : null;
+        }
+
+        function cleanDailyDataForDB(dd) {
+            if (!dd || typeof dd !== 'object') return null;
+            const out = {};
+            for (const [dt, rec] of Object.entries(dd)) {
+                if (!rec || typeof rec !== 'object') continue;
+                const cleanRec = {};
+                if (rec.attendance) cleanRec.attendance = rec.attendance;
+                if (rec.status) cleanRec.status = rec.status;
+                if (rec.examStatus) cleanRec.examStatus = rec.examStatus;
+                if (rec.note !== undefined && rec.note !== "") cleanRec.note = rec.note;
+                if (rec.updatedBy) cleanRec.updatedBy = rec.updatedBy;
+                if (Object.keys(cleanRec).length > 0) out[dt] = cleanRec;
+            }
+            return Object.keys(out).length > 0 ? out : null;
+        }
+
+        // Loại bỏ trường photo và các ô rỗng trước khi ghi vào nhánh students/ hoặc deletedStudents/ hoặc backups/
+        function stripStudentForDB(st) {
+            if (!st) return null;
+            ensureStudentId(st);
+            const clean = { id: st.id };
+            for (const [k, v] of Object.entries(st)) {
+                if (k === 'photo' || v === undefined || v === null) continue;
+                if (k === 'isDuplicate5') {
+                    if (v) clean.isDuplicate5 = true;
+                    continue;
+                }
+                if (k === 'tuition') {
+                    const fm = cleanFeeMapForDB(v);
+                    if (fm) clean.tuition = fm;
+                    continue;
+                }
+                if (k === 'examFee') {
+                    const fm = cleanFeeMapForDB(v);
+                    if (fm) clean.examFee = fm;
+                    continue;
+                }
+                if (k === 'dailyData') {
+                    const cd = cleanDailyDataForDB(v);
+                    if (cd) clean.dailyData = cd;
+                    continue;
+                }
+                if (['memberCode', 'phone', 'parentName', 'dob', 'startDate'].includes(k) && v === '') continue;
+                clean[k] = v;
+            }
+            return clean;
+        }
+
+        function sanitizeStudentsListForDB(list) {
+            return (list || []).filter(Boolean).map(stripStudentForDB);
+        }
+
+        // Cập nhật mượt ảnh vào các thẻ <img> đang hiển thị khi nhánh studentPhotos tải xong
+        function applyStudentPhotosToDOM() {
+            if (!isFirebasePhotosReady) return;
+            const imgs = document.querySelectorAll('img[data-photo-id]');
+            imgs.forEach(img => {
+                const pid = img.getAttribute('data-photo-id');
+                if (!pid) return;
+                const nextSrc = studentPhotosMap[pid] || defaultAvatarSVG;
+                if (img.src !== nextSrc) {
+                    img.src = nextSrc;
+                }
+            });
+            const previewModal = document.getElementById('photoPreviewModal');
+            if (previewModal && !previewModal.classList.contains('hidden')) {
+                const pid = previewModal.getAttribute('data-active-photo-id');
+                if (pid) {
+                    const nextSrc = studentPhotosMap[pid] || defaultAvatarSVG;
+                    document.getElementById('previewModalImg').src = nextSrc;
+                    const delBtn = document.getElementById('previewDeletePhotoBtn');
+                    if (delBtn && previewModal.getAttribute('data-is-trash') !== 'true') {
+                        delBtn.classList.toggle('hidden', !studentPhotosMap[pid]);
+                    }
+                }
+            }
+        }
+
+        // Lưu hoặc xóa riêng 1 tấm ảnh ở nhánh studentPhotos/{studentId}
+        function savePhotoOnly(studentId, base64Data) {
+            if (!studentId || !isFirebaseStudentsReady) return;
+            showCloudSavingStatus('saving');
+            if (base64Data) {
+                studentPhotosMap[studentId] = base64Data;
+                set(ref(db, `studentPhotos/${studentId}`), base64Data)
+                    .then(() => showCloudSavingStatus('saved'))
+                    .catch(() => showCloudSavingStatus('error'));
+            } else {
+                delete studentPhotosMap[studentId];
+                remove(ref(db, `studentPhotos/${studentId}`))
+                    .then(() => showCloudSavingStatus('saved'))
+                    .catch(() => showCloudSavingStatus('error'));
+            }
+        }
+
+        // Tóm tắt gọn thông tin võ sinh gửi sang Google Sheet (không kèm ảnh hay lịch sử điểm danh)
+        function buildCompactStudentForSheet(st) {
+            if (!st) return null;
+            ensureStudentId(st);
+            const dd = st.dailyData || {};
+            const keys = Object.keys(dd).sort();
+            let status = "Đang học", examStatus = "Chưa xét", note = "", updatedBy = "";
+            for (let i = 0; i < keys.length; i++) {
+                const r = dd[keys[i]] || {};
+                if (r.status) status = r.status;
+                if (r.examStatus) examStatus = r.examStatus;
+                if (r.note !== undefined && r.note !== "") note = r.note;
+                if (r.updatedBy) updatedBy = r.updatedBy;
+            }
+            return {
+                id: st.id,
+                memberCode: st.memberCode || "",
+                name: (st.name || "").toUpperCase(),
+                gender: st.gender || "Nam",
+                dob: st.dob || "",
+                startDate: st.startDate || "",
+                belt: st.belt || "Cấp 10",
+                club: st.club || "Chưa phân CLB",
+                parentName: st.parentName || "",
+                parentRole: st.parentRole || "",
+                phone: st.phone || "",
+                lastEditedBy: st.lastEditedBy || "",
+                createdBy: st.createdBy || "",
+                latest: { status, examStatus, note, updatedBy }
+            };
+        }
+
+        function showSheetSyncStatus(state, text = "") {
+            const badge = document.getElementById('sheetSyncBadge');
+            const box = document.getElementById('gsheetStatusBox');
+            if (text) lastSheetSyncText = text;
+            if (box) box.innerText = `Trạng thái: ${lastSheetSyncText}`;
+            if (!badge) return;
+            if (!googleSheetConfig.enabled || !googleSheetConfig.webAppUrl) {
+                badge.classList.add('hidden');
+                return;
+            }
+            badge.classList.remove('hidden');
+            if (state === 'syncing') {
+                badge.className = "inline-block text-xs font-bold px-2.5 py-1 rounded-full bg-yellow-100 text-yellow-800 border border-yellow-300";
+                badge.innerText = "📊 Đang đồng bộ...";
+            } else if (state === 'ok') {
+                badge.className = "inline-block text-xs font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-300";
+                badge.innerText = "📊 Đã gửi Sheet";
+            } else if (state === 'error') {
+                badge.className = "inline-block text-xs font-bold px-2.5 py-1 rounded-full bg-red-100 text-red-700 border border-red-300";
+                badge.innerText = "📊 Lỗi Sheet";
+            }
+        }
+
+        function queueSheetSync(eventObj) {
+            if (!googleSheetConfig.enabled || !googleSheetConfig.webAppUrl) return;
+            sheetSyncQueue.push(eventObj);
+            showSheetSyncStatus('syncing', `Đang gom ${sheetSyncQueue.length} thay đổi...`);
+            if (sheetSyncTimer) clearTimeout(sheetSyncTimer);
+            sheetSyncTimer = setTimeout(flushSheetSyncQueue, 1500);
+        }
+
+        function flushSheetSyncQueue() {
+            sheetSyncTimer = null;
+            if (!googleSheetConfig.enabled || !googleSheetConfig.webAppUrl || sheetSyncQueue.length === 0) return;
+            const batch = sheetSyncQueue.splice(0, sheetSyncQueue.length);
+            fetch(googleSheetConfig.webAppUrl, {
+                method: 'POST',
+                mode: 'no-cors',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({
+                    token: googleSheetConfig.secretToken || "",
+                    events: batch
+                })
+            }).then(() => {
+                showSheetSyncStatus('ok', `Đã gửi ${batch.length} thay đổi lúc ${new Date().toLocaleTimeString('vi-VN')}`);
+            }).catch((err) => {
+                console.warn("Lỗi đồng bộ Google Sheet:", err);
+                showSheetSyncStatus('error', "Không gửi được tới Google Apps Script (kiểm tra mạng/URL)");
+            });
+        }
+
+        window.openGoogleSheetSettingsModal = function() {
+            if (currentRole !== 'Admin') return alert("Chỉ Admin mới có quyền cấu hình đồng bộ Google Sheet!");
+            document.getElementById('gsheetUrlInput').value = googleSheetConfig.webAppUrl || "";
+            document.getElementById('gsheetTokenInput').value = googleSheetConfig.secretToken || "";
+            document.getElementById('gsheetEnabledCheckbox').checked = Boolean(googleSheetConfig.enabled);
+            showSheetSyncStatus(googleSheetConfig.enabled ? 'ok' : 'idle', googleSheetConfig.enabled ? lastSheetSyncText : "Chưa bật tự động đồng bộ");
+            window.toggleModal('googleSheetSettingsModal', 'open');
+        };
+
+        window.saveGoogleSheetSettings = function() {
+            if (currentRole !== 'Admin') return alert("Chỉ Admin mới có quyền lưu cấu hình Google Sheet!");
+            googleSheetConfig = {
+                webAppUrl: document.getElementById('gsheetUrlInput').value.trim(),
+                secretToken: document.getElementById('gsheetTokenInput').value.trim(),
+                enabled: document.getElementById('gsheetEnabledCheckbox').checked
+            };
+            if (googleSheetConfig.enabled && !googleSheetConfig.webAppUrl) {
+                return alert("Vui lòng dán đường dẫn Web App URL của Google Apps Script trước khi bật đồng bộ!");
+            }
+            localStorage.setItem('clubGoogleSheetConfig', JSON.stringify(googleSheetConfig));
+            set(ref(db, 'googleSheetConfig'), googleSheetConfig);
+            showSheetSyncStatus(googleSheetConfig.enabled ? 'ok' : 'idle', googleSheetConfig.enabled ? "Đã bật & lưu cấu hình" : "Đã tắt đồng bộ");
+            window.toggleModal('googleSheetSettingsModal', 'close');
+            alert("✅ Đã lưu cấu hình đồng bộ Google Sheet cho toàn hệ thống!");
+        };
+
+        window.triggerFullGoogleSheetSync = function() {
+            if (currentRole !== 'Admin') return alert("Chỉ Admin mới có quyền đồng bộ toàn bộ!");
+            const url = (document.getElementById('gsheetUrlInput').value || googleSheetConfig.webAppUrl || "").trim();
+            const token = (document.getElementById('gsheetTokenInput').value || googleSheetConfig.secretToken || "").trim();
+            if (!url) return alert("Vui lòng nhập Web App URL của Google Apps Script!");
+            showSheetSyncStatus('syncing', "Đang yêu cầu Google Sheet đồng bộ toàn bộ từ Firebase...");
+            fetch(url, {
+                method: 'POST',
+                mode: 'no-cors',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({
+                    token,
+                    action: 'full_sync_from_firebase',
+                    user: currentUser || 'Admin'
+                })
+            }).then(() => {
+                showSheetSyncStatus('ok', `Đã gửi lệnh đồng bộ toàn bộ lúc ${new Date().toLocaleTimeString('vi-VN')}`);
+                alert("✅ Đã gửi yêu cầu đồng bộ toàn bộ sang Google Sheet! Vui lòng mở Google Sheet sau ~5–10 giây để xem dữ liệu mới nhất.");
+            }).catch(() => {
+                showSheetSyncStatus('error', "Lỗi gửi yêu cầu đồng bộ toàn bộ!");
+                alert("⚠️ Không gửi được yêu cầu! Kiểm tra lại Web App URL hoặc kết nối mạng.");
+            });
+        };
+
+        // Khóa ghi đè toàn bộ danh sách nếu máy chủ chưa tải xong hoặc số lượng tụt bất thường (luôn lọc bỏ ảnh)
         function safeSaveStudents(actionName = "cập nhật", maxAllowedDrop = 0) {
             if (!isFirebaseStudentsReady) {
                 alert(`⏳ Dữ liệu từ máy chủ chưa tải xong! Hệ thống đã CHẶN thao tác "${actionName}" để bảo vệ danh sách gốc. Vui lòng đợi vài giây rồi thử lại.`);
                 return false;
             }
-            const currentValidCount = students.filter(Boolean).length;
+            const cleanList = sanitizeStudentsListForDB(students);
+            const currentValidCount = cleanList.length;
             if (lastKnownServerCount > 5 && currentValidCount < (lastKnownServerCount - maxAllowedDrop)) {
                 alert(`🛑 CẢNH BÁO AN TOÀN: Số lượng võ sinh đột ngột giảm từ ${lastKnownServerCount} xuống còn ${currentValidCount}.\nHệ thống đã CHẶN ghi đè để tránh mất dữ liệu!`);
                 return false;
@@ -1182,7 +1507,7 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
             const prevCount = lastKnownServerCount;
             lastKnownServerCount = currentValidCount;
             showCloudSavingStatus('saving');
-            set(ref(db, 'students'), students)
+            set(ref(db, 'students'), cleanList)
                 .then(() => showCloudSavingStatus('saved'))
                 .catch(() => {
                     lastKnownServerCount = prevCount;
@@ -1191,24 +1516,35 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
             return true;
         }
 
-        // Tự động sao lưu 1 bản/ngày lên nhánh backups/YYYY-MM-DD trên Firebase
+        // Tự động sao lưu 1 bản/ngày (KHÔNG kèm ảnh -> ~430 KB/ngày) và tự dọn bản cũ hơn 7 ngày
         async function autoDailyBackupToFirebase(list) {
-            const validCount = (list || []).filter(Boolean).length;
+            const cleanList = sanitizeStudentsListForDB(list);
+            const validCount = cleanList.length;
             if (validCount < 10) return;
             const todayStr = new Date().toISOString().slice(0, 10);
             if (localStorage.getItem('lastAutoBackupDate') === todayStr) return;
             try {
                 const checkSnap = await get(ref(db, `backups/${todayStr}/savedAt`));
-                if (checkSnap.exists()) {
-                    localStorage.setItem('lastAutoBackupDate', todayStr);
-                    return;
+                if (!checkSnap.exists()) {
+                    await set(ref(db, `backups/${todayStr}`), {
+                        savedAt: new Date().toLocaleString('vi-VN'),
+                        count: validCount,
+                        students: cleanList
+                    });
                 }
-                await set(ref(db, `backups/${todayStr}`), {
-                    savedAt: new Date().toLocaleString('vi-VN'),
-                    count: validCount,
-                    students: list
-                });
                 localStorage.setItem('lastAutoBackupDate', todayStr);
+
+                // Xóa các bản backup cũ hơn 7 ngày (dùng ?shallow=true chỉ tải danh sách ngày, không tốn băng thông)
+                const shallowResp = await fetch(`${firebaseConfig.databaseURL}/backups.json?shallow=true`);
+                if (shallowResp.ok) {
+                    const shallowKeys = Object.keys((await shallowResp.json()) || {}).sort();
+                    while (shallowKeys.length > 7) {
+                        const oldestKey = shallowKeys.shift();
+                        if (/^\d{4}-\d{2}-\d{2}$/.test(oldestKey)) {
+                            await remove(ref(db, `backups/${oldestKey}`));
+                        }
+                    }
+                }
             } catch (err) {
                 console.warn("Bỏ qua sao lưu tự động:", err);
             }
@@ -1606,11 +1942,12 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
             const file = event.target.files[0];
             if (!file || quickPhotoTargetIdx === null || !students[quickPhotoTargetIdx]) return;
             const targetIdx = quickPhotoTargetIdx;
+            const st = students[targetIdx];
+            const hadId = Boolean(st.id);
+            const pid = ensureStudentId(st);
 
-            compressImageFile(file, 360, 0.8, (base64Data) => {
-                students[targetIdx].photo = base64Data;
-                students[targetIdx].lastEditedBy = currentUser;
-
+            compressImageFile(file, 200, 0.65, (base64Data) => {
+                st.lastEditedBy = currentUser;
                 const thumbImg = document.getElementById(`student-avatar-${targetIdx}`);
                 if (thumbImg) thumbImg.src = base64Data;
 
@@ -1621,17 +1958,23 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
                     if (delBtn) delBtn.classList.remove('hidden');
                 }
 
-                saveSingleStudent(targetIdx, true);
+                if (!hadId && isFirebaseStudentsReady) {
+                    update(ref(db, `students/${targetIdx}`), { id: pid, lastEditedBy: currentUser });
+                } else if (isFirebaseStudentsReady) {
+                    update(ref(db, `students/${targetIdx}`), { lastEditedBy: currentUser });
+                }
+                savePhotoOnly(pid, base64Data);
             });
         };
 
         window.removeStudentPhoto = function(studentIdx, ev) {
             if (ev) ev.stopPropagation();
             const st = students[studentIdx];
-            if (!st || !st.photo) return;
+            if (!st || !getStudentPhoto(st)) return;
 
             if (confirm(`Bạn có chắc muốn xóa ảnh của võ sinh "${st.name}" không?`)) {
-                st.photo = "";
+                const pid = ensureStudentId(st);
+                delete st.photo;
                 st.lastEditedBy = currentUser;
 
                 const thumbImg = document.getElementById(`student-avatar-${studentIdx}`);
@@ -1644,14 +1987,17 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
                     if (delBtn) delBtn.classList.add('hidden');
                 }
 
-                saveSingleStudent(studentIdx, true);
+                if (isFirebaseStudentsReady) {
+                    update(ref(db, `students/${studentIdx}`), { lastEditedBy: currentUser });
+                }
+                savePhotoOnly(pid, "");
             }
         };
 
         window.handleModalPhotoPreview = function(event, mode) {
             const file = event.target.files[0];
             if (!file) return;
-            compressImageFile(file, 360, 0.8, (base64Data) => {
+            compressImageFile(file, 200, 0.65, (base64Data) => {
                 if (mode === 'add') {
                     tempAddPhotoBase64 = base64Data;
                     document.getElementById('inpPhotoPreview').src = base64Data;
@@ -1681,8 +2027,14 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
         window.openPhotoPreviewModal = function(studentIdx, isTrash = false) {
             const st = isTrash ? deletedStudents[studentIdx] : students[studentIdx];
             if (!st) return;
+            const photoSrc = getStudentPhoto(st);
+            const modalEl = document.getElementById('photoPreviewModal');
+            if (modalEl) {
+                modalEl.setAttribute('data-active-photo-id', st.id || '');
+                modalEl.setAttribute('data-is-trash', String(Boolean(isTrash)));
+            }
 
-            document.getElementById('previewModalImg').src = st.photo || defaultAvatarSVG;
+            document.getElementById('previewModalImg').src = photoSrc || defaultAvatarSVG;
             document.getElementById('previewModalName').innerText = st.name || 'CHƯA RÕ TÊN';
             document.getElementById('previewModalBeltClub').innerText = `${st.belt || 'Cấp 10'}  •  CLB: ${st.club || 'Chưa phân CLB'}`;
             document.getElementById('previewModalGender').innerText = st.gender || 'Nam';
@@ -1703,7 +2055,7 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
                 changeBtn.classList.remove('hidden');
                 changeBtn.onclick = () => window.triggerQuickPhotoUpload(studentIdx);
 
-                if (st.photo) {
+                if (photoSrc) {
                     deleteBtn.classList.remove('hidden');
                 } else {
                     deleteBtn.classList.add('hidden');
@@ -1797,8 +2149,8 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
         }
 
         function renderStudentProfileBox(student, editIndex = null, extraClubContact = false, isTrash = false, trashIdx = 0) {
-            const hasPhoto = Boolean(student.photo);
-            const avatarSrc = hasPhoto ? student.photo : defaultAvatarSVG;
+            const photoData = getStudentPhoto(student);
+            const avatarSrc = photoData || defaultAvatarSVG;
             const previewIdx = isTrash ? trashIdx : editIndex;
             const clickPreviewAttr = previewIdx !== null ? `onclick="window.openPhotoPreviewModal(${previewIdx}, ${isTrash})"` : '';
 
@@ -1825,7 +2177,7 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
             return `
                 <div class="flex items-start gap-2.5">
                     <div class="relative flex-shrink-0">
-                        <img ${editIndex !== null ? `id="student-avatar-${editIndex}"` : ''} src="${avatarSrc}" ${clickPreviewAttr} title="Bấm vào ảnh để mở Thẻ Hồ Sơ Võ Sinh" alt="Ảnh" class="w-12 h-12 rounded-lg avatar-center border border-gray-300 shadow-sm cursor-pointer hover:border-red-500 transition bg-gray-100">
+                        <img ${editIndex !== null ? `id="student-avatar-${editIndex}"` : ''} data-photo-id="${student.id || ''}" src="${avatarSrc}" ${clickPreviewAttr} title="Bấm vào ảnh để mở Thẻ Hồ Sơ Võ Sinh" alt="Ảnh" class="w-12 h-12 rounded-lg avatar-center border border-gray-300 shadow-sm cursor-pointer hover:border-red-500 transition bg-gray-100">
                     </div>
                     <div class="flex-1 min-w-0">
                         <div ${clickPreviewAttr} class="text-sm font-bold text-gray-900 uppercase cursor-pointer hover:text-red-600 leading-tight">${student.name}</div>
@@ -2622,6 +2974,7 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
                             updatedCount++;
                         } else {
                             const newStudent = {
+                                id: generateStudentId(),
                                 name: rawName,
                                 memberCode: memberCodeVal || "",
                                 gender: genderVal,
@@ -2650,6 +3003,7 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
                     }
 
                     const newStudent = {
+                        id: generateStudentId(),
                         name: rawName,
                         memberCode: memberCodeVal || "",
                         gender: genderVal,
@@ -2680,6 +3034,12 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
                         document.getElementById('excelFileInput').value = "";
                         return;
                     }
+                    queueSheetSync({
+                        type: 'bulk_import',
+                        user: currentUser,
+                        studentName: `${addedCount} mới / ${updatedCount} cập nhật`,
+                        detail: `Nhập Excel (${currentExcelModalTab})`
+                    });
                     let msg = `Đã xử lý dữ liệu Excel thành công!\n- Thêm vào danh sách: ${addedCount} võ sinh`;
                     if (updatedCount > 0) msg += `\n- Cập nhật thông tin/Mã HV/Học phí: ${updatedCount} võ sinh`;
                     if (duplicateFiveCount > 0) msg += `\n- Phát hiện trùng cả 5 thông tin: ${duplicateFiveCount} trường hợp (Đã tô nền màu cam để bạn kiểm tra).`;
@@ -2833,7 +3193,7 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
             });
         };
 
-        // ================= LƯU TRỮ FIREBASE AN TOÀN CHO CẢ ĐIỆN THOẠI & MÁY TÍNH =================
+        // ================= LƯU TRỮ FIREBASE TỐI ƯU (UPDATE TỪNG PHẦN + TÁCH ẢNH) =================
         function saveSingleStudent(index, silent = false) {
             if (!isFirebaseStudentsReady) {
                 alert("⏳ Dữ liệu từ máy chủ chưa tải xong, thao tác vừa rồi tạm bị chặn để bảo vệ dữ liệu. Vui lòng thử lại sau vài giây!");
@@ -2842,7 +3202,7 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
             if (students[index]) {
                 if (silent) skipNextFirebaseRender = true;
                 showCloudSavingStatus('saving');
-                set(ref(db, `students/${index}`), students[index])
+                set(ref(db, `students/${index}`), stripStudentForDB(students[index]))
                     .then(() => showCloudSavingStatus('saved'))
                     .catch(() => showCloudSavingStatus('error'));
             }
@@ -2851,10 +3211,28 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
         window.updateMemberCode = function(index, val) {
             if (currentRole !== 'Admin') return;
             if (!isFirebaseStudentsReady || !students[index]) return;
-            students[index].memberCode = (val || "").trim();
+            const cleanCode = (val || "").trim();
+            if ((students[index].memberCode || "") === cleanCode) return;
+            students[index].memberCode = cleanCode;
             students[index].lastEditedBy = currentUser;
+            ensureStudentId(students[index]);
             rebuildStudentsCache();
-            saveSingleStudent(index, true);
+            skipNextFirebaseRender = true;
+            showCloudSavingStatus('saving');
+            update(ref(db, `students/${index}`), {
+                id: students[index].id,
+                memberCode: cleanCode || null,
+                lastEditedBy: currentUser
+            })
+                .then(() => showCloudSavingStatus('saved'))
+                .catch(() => showCloudSavingStatus('error'));
+            queueSheetSync({
+                type: 'member_code',
+                user: currentUser,
+                studentName: students[index].name,
+                detail: `Mã HV: ${cleanCode || '(xóa)'}`,
+                student: buildCompactStudentForSheet(students[index])
+            });
         };
 
         // ================= QUẢN LÝ XÓA / KHÔI PHỤC VÕ SINH =================
@@ -2867,16 +3245,23 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
             if (!target) return;
             if (confirm(`Bạn có chắc chắn muốn xóa võ sinh "${target.name}"?\n\n(Võ sinh sẽ bị ẩn khỏi tab HLV & Kế toán, và được chuyển sang tab "Võ sinh đã xóa")`)) {
                 const removed = students.splice(originalIdx, 1)[0];
+                ensureStudentId(removed);
                 removed.deletedAt = new Date().toLocaleString('vi-VN');
                 removed.deletedBy = currentUser;
-                deletedStudents.push(removed);
+                deletedStudents.push(stripStudentForDB(removed));
                 recalculateFiveFieldDuplicates();
                 if (!safeSaveStudents("xóa võ sinh", 1)) {
                     deletedStudents.pop();
                     students.splice(originalIdx, 0, removed);
                     return;
                 }
-                set(ref(db, 'deletedStudents'), deletedStudents);
+                set(ref(db, 'deletedStudents'), sanitizeStudentsListForDB(deletedStudents));
+                queueSheetSync({
+                    type: 'delete_student',
+                    user: currentUser,
+                    studentName: removed.name,
+                    detail: 'Chuyển vào danh sách đã xóa'
+                });
             }
         };
 
@@ -2887,17 +3272,24 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
             }
             const restored = deletedStudents.splice(trashIdx, 1)[0];
             if (!restored) return;
+            ensureStudentId(restored);
             delete restored.deletedAt;
             delete restored.deletedBy;
             restored.name = (restored.name || "").toUpperCase();
-            students.push(restored);
+            students.push(stripStudentForDB(restored));
             recalculateFiveFieldDuplicates();
             if (!safeSaveStudents("khôi phục võ sinh", 0)) {
                 students.pop();
                 deletedStudents.splice(trashIdx, 0, restored);
                 return;
             }
-            set(ref(db, 'deletedStudents'), deletedStudents);
+            set(ref(db, 'deletedStudents'), sanitizeStudentsListForDB(deletedStudents));
+            queueSheetSync({
+                type: 'restore_student',
+                user: currentUser,
+                studentName: restored.name,
+                detail: 'Khôi phục về danh sách chính'
+            });
             alert(`Đã khôi phục võ sinh "${restored.name}" trở lại danh sách chính!`);
         };
 
@@ -2906,8 +3298,13 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
             if (!isFirebaseDeletedReady) return alert("⏳ Danh sách đã xóa chưa tải xong, vui lòng đợi vài giây!");
             const target = deletedStudents[trashIdx];
             if (target && confirm(`CẢNH BÁO: Bạn đang xóa vĩnh viễn võ sinh "${target.name}".\nSau khi xóa ở tab này sẽ mất hoàn toàn và KHÔNG THỂ khôi phục. Bạn chắc chắn chứ?`)) {
+                const removedId = target.id;
                 deletedStudents.splice(trashIdx, 1);
-                set(ref(db, 'deletedStudents'), deletedStudents);
+                set(ref(db, 'deletedStudents'), sanitizeStudentsListForDB(deletedStudents));
+                if (removedId) {
+                    delete studentPhotosMap[removedId];
+                    remove(ref(db, `studentPhotos/${removedId}`));
+                }
             }
         };
 
@@ -2939,17 +3336,48 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
         function setDailyField(index, field, value, silent = true) {
             const date = document.getElementById('currentDate').value;
             if (!date) return alert("Vui lòng chọn ngày!");
-            if (!students[index].dailyData) students[index].dailyData = {};
-            if (!students[index].dailyData[date]) students[index].dailyData[date] = { ...getDailyData(students[index], date) };
-            students[index].dailyData[date][field] = value;
-            students[index].dailyData[date].updatedBy = currentUser;
+            if (!isFirebaseStudentsReady) {
+                alert("⏳ Dữ liệu từ máy chủ chưa tải xong, thao tác vừa rồi tạm bị chặn để bảo vệ dữ liệu. Vui lòng thử lại sau vài giây!");
+                return;
+            }
+            const st = students[index];
+            if (!st) return;
+            ensureStudentId(st);
+            if (!st.dailyData) st.dailyData = {};
+            if (!st.dailyData[date]) st.dailyData[date] = { ...getDailyData(st, date) };
+            st.dailyData[date][field] = value;
+            st.dailyData[date].updatedBy = currentUser;
 
             const cell = document.getElementById(`handler-cell-${index}`);
             if (cell) {
                 cell.innerHTML = `<div class="text-xs font-bold text-gray-800 bg-gray-100 px-2.5 py-1 rounded inline-block">👤 ${currentUser}</div>
                                   <div class="text-xs text-green-600 mt-1 font-medium">✓ Đã điểm danh/cập nhật</div>`;
             }
-            saveSingleStudent(index, silent);
+
+            const rec = st.dailyData[date];
+            const dbPatch = {
+                status: rec.status || "Đang học",
+                examStatus: rec.examStatus || "Chưa xét",
+                updatedBy: currentUser,
+                attendance: rec.attendance || null,
+                note: (rec.note !== undefined && rec.note !== "") ? rec.note : null
+            };
+            if (silent) skipNextFirebaseRender = true;
+            showCloudSavingStatus('saving');
+            update(ref(db, `students/${index}/dailyData/${date}`), dbPatch)
+                .then(() => showCloudSavingStatus('saved'))
+                .catch(() => showCloudSavingStatus('error'));
+
+            queueSheetSync({
+                type: 'attendance',
+                date,
+                field,
+                value: value || "",
+                user: currentUser,
+                studentName: st.name,
+                detail: `${date} • ${field}: ${value || '(bỏ)'}`,
+                student: buildCompactStudentForSheet(st)
+            });
         }
 
         window.updateStudentStatus = (idx, val) => setDailyField(idx, 'status', val, false);
@@ -3003,10 +3431,11 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
             if (submitBtn) { submitBtn.disabled = true; submitBtn.innerText = "⏳ Đang lưu..."; }
 
             const currentDateVal = document.getElementById('currentDate').value;
+            const newId = generateStudentId();
+            const photoToSave = tempAddPhotoBase64 || "";
             const newStudent = {
+                id: newId,
                 name: rawName,
-                memberCode: "",
-                photo: tempAddPhotoBase64 || "",
                 gender: document.getElementById('inpGender').value || "Nam",
                 dob: document.getElementById('inpDOB').value || "",
                 parentName: document.getElementById('inpParentName').value.trim() || "",
@@ -3015,23 +3444,34 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
                 club: document.getElementById('inpClub').value.trim() || "Chưa phân CLB",
                 phone: document.getElementById('inpPhone').value.trim() || "",
                 startDate: document.getElementById('inpStartDate').value || "",
-                createdBy: currentUser, dailyData: {}, tuition: {}, examFee: {}
+                createdBy: currentUser,
+                dailyData: {}
             };
 
             if (currentDateVal) {
-                newStudent.dailyData[currentDateVal] = { status: "Đang học", examStatus: "Chưa xét", note: "", attendance: null, updatedBy: currentUser };
+                newStudent.dailyData[currentDateVal] = { status: "Đang học", examStatus: "Chưa xét", updatedBy: currentUser };
             }
 
             try {
                 showCloudSavingStatus('saving');
-                // Đọc trực tiếp số lượng mới nhất trên Firebase rồi chỉ ghi nối vào đúng vị trí cuối cùng
                 const snap = await get(ref(db, 'students'));
                 const serverVal = snap.exists() ? snap.val() : [];
                 const serverList = Array.isArray(serverVal) ? serverVal : Object.values(serverVal);
                 const nextIndex = serverList.length;
 
-                await set(ref(db, `students/${nextIndex}`), newStudent);
+                await set(ref(db, `students/${nextIndex}`), stripStudentForDB(newStudent));
+                if (photoToSave) {
+                    studentPhotosMap[newId] = photoToSave;
+                    await set(ref(db, `studentPhotos/${newId}`), photoToSave);
+                }
                 showCloudSavingStatus('saved');
+                queueSheetSync({
+                    type: 'add_student',
+                    user: currentUser,
+                    studentName: rawName,
+                    detail: `Thêm mới (${newStudent.club} - ${newStudent.belt})`,
+                    student: buildCompactStudentForSheet(newStudent)
+                });
                 toggleModal('addStudentModal', 'close');
                 this.reset();
                 tempAddPhotoBase64 = "";
@@ -3058,19 +3498,37 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
             if (!isFirebaseStudentsReady || currentEditingStudentIdx === null || !students[currentEditingStudentIdx]) {
                 return alert("⏳ Dữ liệu chưa sẵn sàng, vui lòng thử lại!");
             }
-            students[currentEditingStudentIdx].belt = document.getElementById('beltSelect').value;
-            students[currentEditingStudentIdx].lastEditedBy = currentUser;
-            saveSingleStudent(currentEditingStudentIdx, false);
+            const st = students[currentEditingStudentIdx];
+            const newBelt = document.getElementById('beltSelect').value;
+            ensureStudentId(st);
+            st.belt = newBelt;
+            st.lastEditedBy = currentUser;
+            showCloudSavingStatus('saving');
+            update(ref(db, `students/${currentEditingStudentIdx}`), {
+                id: st.id,
+                belt: newBelt,
+                lastEditedBy: currentUser
+            })
+                .then(() => showCloudSavingStatus('saved'))
+                .catch(() => showCloudSavingStatus('error'));
+            queueSheetSync({
+                type: 'belt',
+                user: currentUser,
+                studentName: st.name,
+                detail: `Cấp đai -> ${newBelt}`,
+                student: buildCompactStudentForSheet(st)
+            });
             toggleModal('editBeltModal', 'close');
         });
 
         window.openEditStudentModal = function(studentIdx) {
             adminEditingStudentIdx = studentIdx;
             const s = students[studentIdx];
-            tempEditPhotoBase64 = s.photo || "";
-            document.getElementById('editPhotoPreview').src = s.photo || defaultAvatarSVG;
+            const currentPhoto = getStudentPhoto(s);
+            tempEditPhotoBase64 = currentPhoto;
+            document.getElementById('editPhotoPreview').src = currentPhoto || defaultAvatarSVG;
             document.getElementById('editPhotoInput').value = "";
-            document.getElementById('btnClearEditPhoto').classList.toggle('hidden', !s.photo);
+            document.getElementById('btnClearEditPhoto').classList.toggle('hidden', !currentPhoto);
             document.getElementById('editName').value = (s.name || "").toUpperCase(); 
             document.getElementById('editGender').value = s.gender || "Nam";
             document.getElementById('editDOB').value = s.dob || ""; 
@@ -3089,8 +3547,9 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
                 return alert("⏳ Dữ liệu chưa sẵn sàng, vui lòng thử lại!");
             }
             const s = students[adminEditingStudentIdx];
+            const prevPhoto = getStudentPhoto(s);
+            ensureStudentId(s);
             s.name = document.getElementById('editName').value.trim().toUpperCase(); 
-            s.photo = tempEditPhotoBase64;
             s.gender = document.getElementById('editGender').value || "Nam";
             s.dob = document.getElementById('editDOB').value || ""; 
             s.parentName = document.getElementById('editParentName').value.trim() || "";
@@ -3100,8 +3559,37 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
             s.startDate = document.getElementById('editStartDate').value || "";
             s.phone = document.getElementById('editPhone').value.trim() || "";
             s.lastEditedBy = currentUser;
+            delete s.photo;
 
-            saveSingleStudent(adminEditingStudentIdx, false);
+            const profilePatch = {
+                id: s.id,
+                name: s.name,
+                gender: s.gender,
+                dob: s.dob || null,
+                parentName: s.parentName || null,
+                parentRole: s.parentRole,
+                belt: s.belt,
+                club: s.club,
+                startDate: s.startDate || null,
+                phone: s.phone || null,
+                lastEditedBy: currentUser,
+                photo: null
+            };
+            showCloudSavingStatus('saving');
+            update(ref(db, `students/${adminEditingStudentIdx}`), profilePatch)
+                .then(() => showCloudSavingStatus('saved'))
+                .catch(() => showCloudSavingStatus('error'));
+
+            if (tempEditPhotoBase64 !== prevPhoto) {
+                savePhotoOnly(s.id, tempEditPhotoBase64);
+            }
+            queueSheetSync({
+                type: 'student_profile',
+                user: currentUser,
+                studentName: s.name,
+                detail: `Cập nhật hồ sơ (${s.club} - ${s.belt})`,
+                student: buildCompactStudentForSheet(s)
+            });
             toggleModal('editStudentModal', 'close'); 
             alert("Đã cập nhật hồ sơ thành công!");
         });
@@ -3188,9 +3676,49 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
             const timerKey = `${type}_${index}_${month}`;
             if (mobileFeeSaveTimers[timerKey]) clearTimeout(mobileFeeSaveTimers[timerKey]);
             mobileFeeSaveTimers[timerKey] = setTimeout(() => {
-                saveSingleStudent(index, true);
+                saveSingleFeeCell(type, index, month);
             }, 350);
         };
+
+        function saveSingleFeeCell(type, index, month) {
+            if (!isFirebaseStudentsReady) {
+                alert("⏳ Dữ liệu từ máy chủ chưa tải xong, thao tác vừa rồi tạm bị chặn để bảo vệ dữ liệu.");
+                return;
+            }
+            const st = students[index];
+            if (!st) return;
+            ensureStudentId(st);
+            const rawRec = (st[type] && st[type][month]) ? st[type][month] : { status: "Chưa đóng", amount: "", date: "", enteredByRole: "" };
+            const status = rawRec.status || "Chưa đóng";
+            const amount = (rawRec.amount || "").toString().trim();
+            const date = (rawRec.date || "").toString().trim();
+            const role = (rawRec.enteredByRole || "").toString().trim();
+
+            skipNextFirebaseRender = true;
+            showCloudSavingStatus('saving');
+
+            const isEmptySlot = (status === "Chưa đóng" && !amount && !date && !role);
+            let cleanRecord = { status };
+            if (amount) cleanRecord.amount = amount;
+            if (date) cleanRecord.date = date;
+            if (role) cleanRecord.enteredByRole = role;
+
+            const targetRef = ref(db, `students/${index}/${type}/${month}`);
+            const op = isEmptySlot ? remove(targetRef) : set(targetRef, cleanRecord);
+            op.then(() => showCloudSavingStatus('saved'))
+              .catch(() => showCloudSavingStatus('error'));
+
+            queueSheetSync({
+                type: 'fee',
+                feeType: type,
+                month,
+                record: cleanRecord,
+                user: currentUser,
+                studentName: st.name,
+                detail: `${type === 'examFee' ? 'Thi' : 'HP'} ${month}: ${status}${amount ? ' (' + formatMoney(amount) + ')' : ''}`,
+                student: buildCompactStudentForSheet(st)
+            });
+        }
 
         window.updateFeeRecord = function(type, index, month, field, value, el) {
             if (!students[index]) return;
@@ -3234,7 +3762,7 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
             }
 
             refreshTuitionColumnTotals();
-            saveSingleStudent(index, true);
+            saveSingleFeeCell(type, index, month);
         };
 
         // ================= QUẢN LÝ TÀI KHOẢN =================
@@ -3701,15 +4229,38 @@ Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
             console.error("Lỗi đọc deletedStudents:", err);
         });
 
+        onValue(ref(db, 'studentPhotos'), (snapshot) => {
+            studentPhotosMap = snapshot.exists() ? (snapshot.val() || {}) : {};
+            isFirebasePhotosReady = true;
+            applyStudentPhotosToDOM();
+        }, (err) => {
+            console.error("Lỗi đọc studentPhotos:", err);
+        });
+
+        onValue(ref(db, 'googleSheetConfig'), (snapshot) => {
+            if (snapshot.exists() && snapshot.val()) {
+                googleSheetConfig = { ...googleSheetConfig, ...snapshot.val() };
+                localStorage.setItem('clubGoogleSheetConfig', JSON.stringify(googleSheetConfig));
+                showSheetSyncStatus(googleSheetConfig.enabled ? 'ok' : 'idle', googleSheetConfig.enabled ? "Đã kết nối tự động" : "Chưa bật tự động đồng bộ");
+            }
+        }, (err) => {
+            console.warn("Lỗi đọc googleSheetConfig:", err);
+        });
+
         onValue(ref(db, 'students'), (snapshot) => {
             if (!snapshot.exists()) {
                 students = [];
             } else {
                 const rawVal = snapshot.val();
-                students = Array.isArray(rawVal) ? rawVal : Object.values(rawVal);
+                students = (Array.isArray(rawVal) ? rawVal : Object.values(rawVal)).filter(Boolean);
             }
+            students.forEach(s => {
+                if (s && s.photo && s.id && !studentPhotosMap[s.id]) {
+                    studentPhotosMap[s.id] = s.photo;
+                }
+            });
             isFirebaseStudentsReady = true;
-            const realCount = students.filter(Boolean).length;
+            const realCount = students.length;
             if (realCount > lastKnownServerCount) lastKnownServerCount = realCount;
             autoDailyBackupToFirebase(students);
 
