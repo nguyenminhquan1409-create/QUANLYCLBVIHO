@@ -758,7 +758,10 @@
 
                     <!-- Chú thích chân phiếu (Đã xóa "Xin chân thành cảm ơn!" và căn giữa) -->
                     <div class="w-full text-center text-xs font-medium text-gray-600 italic mt-4 pt-2.5 border-t border-gray-200">
-                        Quý Phụ huynh vui lòng chuyển khoản theo đúng nội dung hoặc quét mã QR phía trên.
+                        Quý Phụ huynh vui lòng chuyển khoản theo đúng nội dung phía trên.
+</div>
+<div class="w-full text-center text-xs font-medium text-gray-600 italic mt-0.5 pt-2.5">
+Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
                     </div>
                 </div>
             </div>
@@ -1077,7 +1080,7 @@
     <!-- ================= JAVASCRIPT ĐÃ TỐI ƯU HÓA ================= -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+        import { getDatabase, ref, set, get, onValue } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
 
         // LOGO VECTOR CÁO VĨ HỒ TAEKWONDO NHÚNG TRỰC TIẾP (KHUNG VUÔNG 350x350 ĐỂ KHÔNG BAO GIỜ MÉO)
         const embeddedFoxLogo = "data:image/svg+xml;utf8," + encodeURIComponent(`
@@ -1157,9 +1160,59 @@
         let filteredAdminIndices = [];
         let filteredMemberCodeIndices = [];
         let isDataLoaded = false;
+        let isFirebaseStudentsReady = false;
+        let isFirebaseAccountsReady = false;
+        let isFirebaseDeletedReady = false;
+        let lastKnownServerCount = 0;
         let searchDebounceTimer = null;
         let skipNextFirebaseRender = false;
         let mobileFeeSaveTimers = {};
+
+        // Khóa ghi đè toàn bộ danh sách nếu máy chủ chưa tải xong hoặc số lượng tụt bất thường
+        function safeSaveStudents(actionName = "cập nhật", maxAllowedDrop = 0) {
+            if (!isFirebaseStudentsReady) {
+                alert(`⏳ Dữ liệu từ máy chủ chưa tải xong! Hệ thống đã CHẶN thao tác "${actionName}" để bảo vệ danh sách gốc. Vui lòng đợi vài giây rồi thử lại.`);
+                return false;
+            }
+            const currentValidCount = students.filter(Boolean).length;
+            if (lastKnownServerCount > 5 && currentValidCount < (lastKnownServerCount - maxAllowedDrop)) {
+                alert(`🛑 CẢNH BÁO AN TOÀN: Số lượng võ sinh đột ngột giảm từ ${lastKnownServerCount} xuống còn ${currentValidCount}.\nHệ thống đã CHẶN ghi đè để tránh mất dữ liệu!`);
+                return false;
+            }
+            const prevCount = lastKnownServerCount;
+            lastKnownServerCount = currentValidCount;
+            showCloudSavingStatus('saving');
+            set(ref(db, 'students'), students)
+                .then(() => showCloudSavingStatus('saved'))
+                .catch(() => {
+                    lastKnownServerCount = prevCount;
+                    showCloudSavingStatus('error');
+                });
+            return true;
+        }
+
+        // Tự động sao lưu 1 bản/ngày lên nhánh backups/YYYY-MM-DD trên Firebase
+        async function autoDailyBackupToFirebase(list) {
+            const validCount = (list || []).filter(Boolean).length;
+            if (validCount < 10) return;
+            const todayStr = new Date().toISOString().slice(0, 10);
+            if (localStorage.getItem('lastAutoBackupDate') === todayStr) return;
+            try {
+                const checkSnap = await get(ref(db, `backups/${todayStr}/savedAt`));
+                if (checkSnap.exists()) {
+                    localStorage.setItem('lastAutoBackupDate', todayStr);
+                    return;
+                }
+                await set(ref(db, `backups/${todayStr}`), {
+                    savedAt: new Date().toLocaleString('vi-VN'),
+                    count: validCount,
+                    students: list
+                });
+                localStorage.setItem('lastAutoBackupDate', todayStr);
+            } catch (err) {
+                console.warn("Bỏ qua sao lưu tự động:", err);
+            }
+        }
 
         // Cấu hình thông tin thanh toán & Họ tên + SĐT HLV Trưởng trên phiếu báo học phí
         let paymentConfig = JSON.parse(localStorage.getItem('clubPaymentConfig') || 'null') || {
@@ -2511,6 +2564,10 @@
         window.handleExcelUpload = function(event) {
             const file = event.target.files[0];
             if (!file) return;
+            if (!isFirebaseStudentsReady) {
+                event.target.value = "";
+                return alert("⏳ Dữ liệu từ máy chủ chưa tải xong! Vui lòng đợi vài giây cho danh sách hiện đầy đủ rồi mới Nhập Excel.");
+            }
             const reader = new FileReader();
             reader.onload = function(e) {
                 const workbook = XLSX.read(new Uint8Array(e.target.result), {type: 'array'});
@@ -2619,7 +2676,10 @@
 
                 if (addedCount > 0 || updatedCount > 0) {
                     recalculateFiveFieldDuplicates();
-                    set(ref(db, 'students'), students);
+                    if (!safeSaveStudents("nhập Excel", 0)) {
+                        document.getElementById('excelFileInput').value = "";
+                        return;
+                    }
                     let msg = `Đã xử lý dữ liệu Excel thành công!\n- Thêm vào danh sách: ${addedCount} võ sinh`;
                     if (updatedCount > 0) msg += `\n- Cập nhật thông tin/Mã HV/Học phí: ${updatedCount} võ sinh`;
                     if (duplicateFiveCount > 0) msg += `\n- Phát hiện trùng cả 5 thông tin: ${duplicateFiveCount} trường hợp (Đã tô nền màu cam để bạn kiểm tra).`;
@@ -2775,6 +2835,10 @@
 
         // ================= LƯU TRỮ FIREBASE AN TOÀN CHO CẢ ĐIỆN THOẠI & MÁY TÍNH =================
         function saveSingleStudent(index, silent = false) {
+            if (!isFirebaseStudentsReady) {
+                alert("⏳ Dữ liệu từ máy chủ chưa tải xong, thao tác vừa rồi tạm bị chặn để bảo vệ dữ liệu. Vui lòng thử lại sau vài giây!");
+                return;
+            }
             if (students[index]) {
                 if (silent) skipNextFirebaseRender = true;
                 showCloudSavingStatus('saving');
@@ -2786,7 +2850,7 @@
 
         window.updateMemberCode = function(index, val) {
             if (currentRole !== 'Admin') return;
-            if (!students[index]) return;
+            if (!isFirebaseStudentsReady || !students[index]) return;
             students[index].memberCode = (val || "").trim();
             students[index].lastEditedBy = currentUser;
             rebuildStudentsCache();
@@ -2796,6 +2860,9 @@
         // ================= QUẢN LÝ XÓA / KHÔI PHỤC VÕ SINH =================
         window.deleteStudentByOriginalIndex = function(originalIdx) {
             if (currentRole !== 'Admin') return alert("Chỉ Admin mới có quyền xóa võ sinh!");
+            if (!isFirebaseStudentsReady || !isFirebaseDeletedReady) {
+                return alert("⏳ Dữ liệu từ máy chủ chưa tải xong, vui lòng đợi vài giây rồi thao tác xóa!");
+            }
             const target = students[originalIdx];
             if (!target) return;
             if (confirm(`Bạn có chắc chắn muốn xóa võ sinh "${target.name}"?\n\n(Võ sinh sẽ bị ẩn khỏi tab HLV & Kế toán, và được chuyển sang tab "Võ sinh đã xóa")`)) {
@@ -2804,13 +2871,20 @@
                 removed.deletedBy = currentUser;
                 deletedStudents.push(removed);
                 recalculateFiveFieldDuplicates();
-                set(ref(db, 'students'), students);
+                if (!safeSaveStudents("xóa võ sinh", 1)) {
+                    deletedStudents.pop();
+                    students.splice(originalIdx, 0, removed);
+                    return;
+                }
                 set(ref(db, 'deletedStudents'), deletedStudents);
             }
         };
 
         window.restoreStudent = function(trashIdx) {
             if (currentRole !== 'Admin') return;
+            if (!isFirebaseStudentsReady || !isFirebaseDeletedReady) {
+                return alert("⏳ Dữ liệu từ máy chủ chưa tải xong, vui lòng đợi vài giây rồi thao tác khôi phục!");
+            }
             const restored = deletedStudents.splice(trashIdx, 1)[0];
             if (!restored) return;
             delete restored.deletedAt;
@@ -2818,13 +2892,18 @@
             restored.name = (restored.name || "").toUpperCase();
             students.push(restored);
             recalculateFiveFieldDuplicates();
-            set(ref(db, 'students'), students);
+            if (!safeSaveStudents("khôi phục võ sinh", 0)) {
+                students.pop();
+                deletedStudents.splice(trashIdx, 0, restored);
+                return;
+            }
             set(ref(db, 'deletedStudents'), deletedStudents);
             alert(`Đã khôi phục võ sinh "${restored.name}" trở lại danh sách chính!`);
         };
 
         window.permanentDeleteStudent = function(trashIdx) {
             if (currentRole !== 'Admin') return;
+            if (!isFirebaseDeletedReady) return alert("⏳ Danh sách đã xóa chưa tải xong, vui lòng đợi vài giây!");
             const target = deletedStudents[trashIdx];
             if (target && confirm(`CẢNH BÁO: Bạn đang xóa vĩnh viễn võ sinh "${target.name}".\nSau khi xóa ở tab này sẽ mất hoàn toàn và KHÔNG THỂ khôi phục. Bạn chắc chắn chứ?`)) {
                 deletedStudents.splice(trashIdx, 1);
@@ -2912,10 +2991,16 @@
             window.toggleModal('addStudentModal', 'open');
         };
 
-        document.getElementById('addStudentForm').addEventListener('submit', function(e) {
+        document.getElementById('addStudentForm').addEventListener('submit', async function(e) {
             e.preventDefault();
+            if (!isFirebaseStudentsReady) {
+                return alert("⏳ Dữ liệu từ máy chủ chưa tải xong! Vui lòng đợi 2–3 giây rồi bấm Lưu lại.");
+            }
             const rawName = document.getElementById('inpName').value.trim().toUpperCase();
             if (!rawName) return alert("Vui lòng nhập Họ và tên võ sinh!");
+
+            const submitBtn = this.querySelector('button[type="submit"]');
+            if (submitBtn) { submitBtn.disabled = true; submitBtn.innerText = "⏳ Đang lưu..."; }
 
             const currentDateVal = document.getElementById('currentDate').value;
             const newStudent = {
@@ -2937,14 +3022,28 @@
                 newStudent.dailyData[currentDateVal] = { status: "Đang học", examStatus: "Chưa xét", note: "", attendance: null, updatedBy: currentUser };
             }
 
-            students.push(newStudent);
-            recalculateFiveFieldDuplicates();
-            set(ref(db, 'students'), students);
-            toggleModal('addStudentModal', 'close'); 
-            this.reset();
-            tempAddPhotoBase64 = "";
-            document.getElementById('inpBelt').selectedIndex = 0; 
-            alert(`Đã thêm võ sinh "${rawName}" thành công!`);
+            try {
+                showCloudSavingStatus('saving');
+                // Đọc trực tiếp số lượng mới nhất trên Firebase rồi chỉ ghi nối vào đúng vị trí cuối cùng
+                const snap = await get(ref(db, 'students'));
+                const serverVal = snap.exists() ? snap.val() : [];
+                const serverList = Array.isArray(serverVal) ? serverVal : Object.values(serverVal);
+                const nextIndex = serverList.length;
+
+                await set(ref(db, `students/${nextIndex}`), newStudent);
+                showCloudSavingStatus('saved');
+                toggleModal('addStudentModal', 'close');
+                this.reset();
+                tempAddPhotoBase64 = "";
+                document.getElementById('inpBelt').selectedIndex = 0;
+                alert(`Đã thêm võ sinh "${rawName}" an toàn (vị trí #${nextIndex + 1})!`);
+            } catch (err) {
+                console.error(err);
+                showCloudSavingStatus('error');
+                alert("❌ Lỗi kết nối khi lưu võ sinh mới! Dữ liệu cũ vẫn an toàn, vui lòng thử lại.");
+            } finally {
+                if (submitBtn) { submitBtn.disabled = false; submitBtn.innerText = "Lưu võ sinh"; }
+            }
         });
 
         window.openBeltModal = function(studentIdx) {
@@ -2956,9 +3055,12 @@
 
         document.getElementById('editBeltForm').addEventListener('submit', function(e) {
             e.preventDefault();
+            if (!isFirebaseStudentsReady || currentEditingStudentIdx === null || !students[currentEditingStudentIdx]) {
+                return alert("⏳ Dữ liệu chưa sẵn sàng, vui lòng thử lại!");
+            }
             students[currentEditingStudentIdx].belt = document.getElementById('beltSelect').value;
-            recalculateFiveFieldDuplicates();
-            set(ref(db, 'students'), students);
+            students[currentEditingStudentIdx].lastEditedBy = currentUser;
+            saveSingleStudent(currentEditingStudentIdx, false);
             toggleModal('editBeltModal', 'close');
         });
 
@@ -2983,6 +3085,9 @@
 
         document.getElementById('editStudentForm').addEventListener('submit', function(e) {
             e.preventDefault();
+            if (!isFirebaseStudentsReady || adminEditingStudentIdx === null || !students[adminEditingStudentIdx]) {
+                return alert("⏳ Dữ liệu chưa sẵn sàng, vui lòng thử lại!");
+            }
             const s = students[adminEditingStudentIdx];
             s.name = document.getElementById('editName').value.trim().toUpperCase(); 
             s.photo = tempEditPhotoBase64;
@@ -2996,8 +3101,7 @@
             s.phone = document.getElementById('editPhone').value.trim() || "";
             s.lastEditedBy = currentUser;
 
-            recalculateFiveFieldDuplicates();
-            set(ref(db, 'students'), students);
+            saveSingleStudent(adminEditingStudentIdx, false);
             toggleModal('editStudentModal', 'close'); 
             alert("Đã cập nhật hồ sơ thành công!");
         });
@@ -3136,6 +3240,7 @@
         // ================= QUẢN LÝ TÀI KHOẢN =================
         document.getElementById('addAccountForm').addEventListener('submit', function(e) {
             e.preventDefault();
+            if (!isFirebaseAccountsReady) return alert("⏳ Danh sách tài khoản chưa tải xong, vui lòng đợi vài giây!");
             const uname = document.getElementById('accUsername').value.trim();
             const pass = document.getElementById('accPassword').value.trim();
             const role = document.getElementById('accRole').value;
@@ -3153,6 +3258,7 @@
         });
 
         window.deleteAccount = function(index) {
+            if (!isFirebaseAccountsReady) return alert("⏳ Danh sách tài khoản chưa tải xong, vui lòng đợi vài giây!");
             if (confirm("Bạn có chắc chắn muốn thu hồi tài khoản này?")) {
                 accounts.splice(index, 1); 
                 set(ref(db, 'accounts'), accounts);
@@ -3576,17 +3682,23 @@
             tbody.innerHTML = rows.join('');
         };
 
-        // ================= ĐỒNG BỘ FIREBASE =================
+        // ================= ĐỒNG BỘ FIREBASE (ĐÃ VÁ CHỐNG GHI ĐÈ & BẮT LỖI MẠNG) =================
         onValue(ref(db, 'accounts'), (snapshot) => {
             accounts = snapshot.val() || [];
+            isFirebaseAccountsReady = true;
             if (isDataLoaded && activeTabId === 'accounts') renderAccountsTable();
+        }, (err) => {
+            console.error("Lỗi đọc accounts:", err);
         });
 
         onValue(ref(db, 'deletedStudents'), (snapshot) => {
             deletedStudents = snapshot.val() || [];
+            isFirebaseDeletedReady = true;
             const badge = document.getElementById('trashBadge');
             if (badge) badge.innerText = (deletedStudents || []).filter(Boolean).length;
             if (isDataLoaded && activeTabId === 'trash') renderTrashTable();
+        }, (err) => {
+            console.error("Lỗi đọc deletedStudents:", err);
         });
 
         onValue(ref(db, 'students'), (snapshot) => {
@@ -3594,19 +3706,28 @@
                 students = [];
             } else {
                 const rawVal = snapshot.val();
-                if (Array.isArray(rawVal)) {
-                    students = rawVal;
-                } else {
-                    students = Object.values(rawVal);
-                    set(ref(db, 'students'), students);
-                }
+                students = Array.isArray(rawVal) ? rawVal : Object.values(rawVal);
             }
+            isFirebaseStudentsReady = true;
+            const realCount = students.filter(Boolean).length;
+            if (realCount > lastKnownServerCount) lastKnownServerCount = realCount;
+            autoDailyBackupToFirebase(students);
+
+            const badge = document.getElementById('cloudSaveBadge');
+            if (badge && badge.classList.contains('hidden')) {
+                showCloudSavingStatus('saved');
+            }
+
             if (skipNextFirebaseRender) {
                 skipNextFirebaseRender = false;
                 return;
             }
             rebuildStudentsCache();
             if (isDataLoaded) renderActiveTabOnly();
+        }, (error) => {
+            console.error("Lỗi đọc Firebase students:", error);
+            showCloudSavingStatus('error');
+            alert("⚠️ Không thể tải danh sách võ sinh từ Firebase (mất mạng hoặc lỗi quyền truy cập). Hệ thống tạm khóa ghi dữ liệu để bảo vệ danh sách gốc!");
         });
 
         // ================= KHỞI CHẠY =================
@@ -3630,5 +3751,2089 @@
 
         initApp();
     </script>
+<!-- ================= MODULE THÔNG BÁO THI CẤP ĐAI (CHỈ ADMIN - KHÔNG SỬA CODE CŨ) ================= -->
+<style>
+    #examNoticePrintRoot, #examNoticePrintRoot * {
+        font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif !important;
+        box-sizing: border-box;
+    }
+    .exam-slip-card {
+        width: 680px;
+        min-width: 680px;
+        max-width: 680px;
+        background-color: #ffffff;
+        border: 4px solid #dc2626;
+        border-radius: 16px;
+        padding: 24px 28px;
+        margin: 0 auto 24px auto;
+        box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15);
+        page-break-inside: avoid;
+        break-inside: avoid;
+    }
+    .exam-qr-box {
+        width: 176px;
+        height: 176px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #ffffff;
+        margin: 0 auto;
+    }
+    .exam-qr-box img {
+        max-width: 170px;
+        max-height: 170px;
+        width: auto !important;
+        height: auto !important;
+        display: block;
+        margin: 0 auto;
+    }
+    .exam-date-pill {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background-color: #dc2626;
+        color: #ffffff;
+        font-weight: 800;
+        font-size: 15px;
+        padding: 6px 18px;
+        border-radius: 8px;
+        letter-spacing: 0.3px;
+    }
+
+    /* Cấu hình in hàng loạt Phiếu Thông Báo Thi Cấp Đai mà không ảnh hưởng tới in Học Phí cũ */
+    @media print {
+        body.printing-exam-notices {
+            height: auto !important;
+            width: auto !important;
+            overflow: visible !important;
+            background: #ffffff !important;
+            display: block !important;
+        }
+        body.printing-exam-notices > *:not(#examNoticePrintRoot) {
+            display: none !important;
+            visibility: hidden !important;
+        }
+        body.printing-exam-notices #printableTuitionSlip,
+        body.printing-exam-notices #printableTuitionSlip * {
+            display: none !important;
+            visibility: hidden !important;
+        }
+        body.printing-exam-notices #examNoticePrintRoot,
+        body.printing-exam-notices #examNoticePrintRoot * {
+            visibility: visible !important;
+        }
+        body.printing-exam-notices #examNoticePrintRoot {
+            display: block !important;
+            position: static !important;
+            width: 100% !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            background: #ffffff !important;
+        }
+        body.printing-exam-notices .exam-slip-card {
+            width: 100% !important;
+            min-width: 0 !important;
+            max-width: 100% !important;
+            box-shadow: none !important;
+            border: 2.5px solid #dc2626 !important;
+            margin: 0 0 14mm 0 !important;
+            padding: 18px 22px !important;
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
+        }
+        body.printing-exam-notices .exam-slip-page-break {
+            page-break-after: always !important;
+            break-after: page !important;
+            margin-bottom: 0 !important;
+        }
+    }
+</style>
+
+<!-- INPUT ẨN ĐỂ TẢI MÃ QR NHÓM ZALO CLB & MÃ QR ĐÓNG LỆ PHÍ THI -->
+<input type="file" id="examZaloQRInput" accept="image/*" class="hidden" onchange="window.handleExamQRUpload(event, 'zalo')">
+<input type="file" id="examFeeQRInput" accept="image/*" class="hidden" onchange="window.handleExamQRUpload(event, 'fee')">
+
+<!-- VÙNG IN HÀNG LOẠT PHIẾU THÔNG BÁO THI CẤP ĐAI -->
+<div id="examNoticePrintRoot" class="hidden"></div>
+
+<!-- MODAL QUẢN LÝ & IN PHIẾU THÔNG BÁO THI CẤP ĐAI (CHỈ ADMIN) -->
+<div id="examNoticeModal" onclick="if(event.target === this) window.toggleModal('examNoticeModal', 'close')" class="hidden fixed inset-0 bg-gray-900 bg-opacity-80 overflow-y-auto h-full w-full z-50 flex items-center justify-center p-2 sm:p-4">
+    <div class="relative mx-auto border w-full max-w-7xl shadow-2xl rounded-2xl bg-white overflow-hidden my-auto flex flex-col" style="height: 94vh; max-height: 94vh;">
+        
+        <!-- Header Modal -->
+        <div class="bg-gray-900 px-5 py-3 flex flex-wrap justify-between items-center text-white flex-shrink-0 border-b-2 border-red-600 gap-2">
+            <div class="flex items-center gap-2.5">
+                <span class="text-xl">🏆</span>
+                <div>
+                    <h3 class="text-sm sm:text-base font-extrabold uppercase text-yellow-400 tracking-wide">In Thông Báo Thi Cấp Đai Cho Võ Sinh (Admin)</h3>
+                    <p class="text-xs text-gray-300">Tự động lọc danh sách võ sinh được HLV xét "Được thi" để in thông báo hàng loạt</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2">
+                <button type="button" onclick="window.printSelectedExamNotices()" class="bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-extrabold px-4 py-2 rounded-lg shadow-md transition flex items-center gap-1.5">
+                    🖨️ In tất cả phiếu đã chọn (<span id="btnPrintExamCount">0</span>)
+                </button>
+                <button type="button" onclick="window.toggleModal('examNoticeModal', 'close')" class="text-gray-300 hover:text-white text-2xl font-bold leading-none ml-2">&times;</button>
+            </div>
+        </div>
+
+        <!-- Body chia 2 cột: Cột trái (Cài đặt chung + Danh sách võ sinh Được thi) | Cột phải (Xem trước tất cả phiếu in) -->
+        <div class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+            
+            <!-- CỘT TRÁI (5 CỘT): CẤU HÌNH NỘI DUNG CHUNG & DANH SÁCH VÕ SINH ĐƯỢC THI -->
+            <div class="lg:col-span-5 border-r border-gray-200 flex flex-col min-h-0 bg-gray-50 overflow-y-auto p-3.5 space-y-3.5">
+                
+                <!-- KHỐI 1: NỘI DUNG CHUNG CHO TẤT CẢ PHIẾU BÁO -->
+                <div class="bg-white p-3.5 rounded-xl border border-red-200 shadow-sm space-y-3">
+                    <div class="flex justify-between items-center border-b border-gray-200 pb-2">
+                        <span class="text-xs font-extrabold text-red-700 uppercase">1. Nội dung thêm chung cho tất cả phiếu báo</span>
+                        <button type="button" onclick="window.saveExamNoticeCommonConfig(true)" class="bg-green-600 hover:bg-green-700 text-white text-xs font-bold px-2.5 py-1 rounded shadow-sm">
+                            💾 Lưu cài đặt chung
+                        </button>
+                    </div>
+
+                    <!-- Ngày thi & Hiển thị Ngày/Giờ thi -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 mb-1">📅 Ngày thi (Chọn lịch):</label>
+                            <input type="date" id="examCfgDateInput" onchange="window.syncExamDateInput()" class="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-red-600 outline-none focus:border-red-500 bg-red-50">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 mb-1">🕒 Hiển thị Ngày / Giờ thi trên phiếu:</label>
+                            <input type="text" id="examCfgDateTextInput" oninput="window.onExamConfigLiveChange()" placeholder="VD: 07h30 - Ngày 15/11/2026" class="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-gray-900 outline-none focus:border-red-500">
+                        </div>
+                    </div>
+
+                    <!-- Lệ phí thi (Điều chỉnh chung cho tất cả phiếu báo) -->
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 mb-1">💰 Lệ phí thi (Điều chỉnh chung cho tất cả phiếu báo):</label>
+                        <div class="flex items-center gap-2">
+                            <input type="text" id="examCfgFeeAmountInput" inputmode="numeric" oninput="window.formatExamFeeInputLive(this); window.onExamConfigLiveChange();" placeholder="VD: 300.000" class="w-full border border-red-300 rounded-lg px-3 py-1.5 text-xs font-extrabold text-red-600 bg-red-50 outline-none focus:border-red-600">
+                            <span class="text-xs font-extrabold text-gray-600 whitespace-nowrap">VNĐ</span>
+                        </div>
+                    </div>
+
+                    <!-- Thông tin HLV -->
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 mb-1">🥋 Thông tin HLV (Hiển thị chung trên tất cả phiếu):</label>
+                        <textarea id="examCfgCoachInfoInput" rows="2" oninput="window.onExamConfigLiveChange()" placeholder="VD: HLV Trưởng: VĨ HỒ - SĐT: 0937.707.001" class="w-full border border-gray-300 rounded-lg p-2 text-xs font-semibold text-gray-800 outline-none focus:border-red-500"></textarea>
+                    </div>
+
+                    <!-- 2 Mã QR: Mã QR Nhóm Zalo CLB & Mã QR Đóng Lệ Phí Thi -->
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <!-- QR Nhóm Zalo CLB -->
+                        <div class="bg-blue-50 p-2.5 rounded-lg border border-blue-200 flex flex-col items-center text-center">
+                            <span class="text-xs font-extrabold text-blue-800 uppercase mb-1.5">💬 Mã QR Nhóm Zalo CLB</span>
+                            <div class="w-20 h-20 bg-white border border-blue-300 rounded-lg p-1 flex items-center justify-center mb-2">
+                                <img id="examCfgZaloQRPreview" src="" alt="QR Zalo" class="max-w-full max-h-full object-contain">
+                            </div>
+                            <div class="flex flex-wrap justify-center gap-1">
+                                <button type="button" onclick="document.getElementById('examZaloQRInput').click()" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-2.5 py-1 rounded shadow-sm">
+                                    📷 Tải QR Zalo
+                                </button>
+                                <button type="button" onclick="window.clearExamQR('zalo')" class="bg-white hover:bg-red-50 text-red-600 border border-red-200 text-xs font-bold px-2 py-1 rounded">
+                                    Xóa
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- QR Đóng Lệ Phí Thi -->
+                        <div class="bg-red-50 p-2.5 rounded-lg border border-red-200 flex flex-col items-center text-center">
+                            <span class="text-xs font-extrabold text-red-800 uppercase mb-1.5">🏦 Mã QR Đóng Lệ Phí Thi</span>
+                            <div class="w-20 h-20 bg-white border border-red-300 rounded-lg p-1 flex items-center justify-center mb-2">
+                                <img id="examCfgFeeQRPreview" src="" alt="QR Lệ phí" class="max-w-full max-h-full object-contain">
+                            </div>
+                            <div class="flex flex-wrap justify-center gap-1">
+                                <button type="button" onclick="document.getElementById('examFeeQRInput').click()" class="bg-red-600 hover:bg-red-700 text-white text-xs font-bold px-2.5 py-1 rounded shadow-sm">
+                                    📷 Tải QR Thi
+                                </button>
+                                <button type="button" onclick="window.useDefaultBankQRForExam()" title="Dùng mã QR ngân hàng đã cài đặt ở phần Học phí" class="bg-yellow-500 hover:bg-yellow-600 text-white text-xs font-bold px-2 py-1 rounded shadow-sm">
+                                    Dùng QR NH
+                                </button>
+                                <button type="button" onclick="window.clearExamQR('fee')" class="bg-white hover:bg-red-50 text-red-600 border border-red-200 text-xs font-bold px-2 py-1 rounded">
+                                    Xóa
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Ghi chú chung -->
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 mb-1">📝 Ghi chú chung (Hiển thị trên tất cả phiếu báo thi):</label>
+                        <textarea id="examCfgNoteInput" rows="3" oninput="window.onExamConfigLiveChange()" placeholder="Nhập ghi chú: Trang phục võ phục, thời gian có mặt, địa điểm thi..." class="w-full border border-gray-300 rounded-lg p-2 text-xs font-medium text-gray-800 outline-none focus:border-red-500"></textarea>
+                    </div>
+
+                    <!-- Tùy chọn ngắt trang khi in -->
+                    <div class="flex items-center justify-between pt-1 border-t border-gray-100 text-xs">
+                        <span class="font-bold text-gray-700">Chế độ dàn trang khi bấm In:</span>
+                        <select id="examCfgPrintBreakMode" onchange="window.onExamConfigLiveChange()" class="border border-gray-300 rounded px-2 py-1 font-bold text-gray-800 bg-white outline-none">
+                            <option value="1perpage">1 phiếu / 1 trang A4 (Rõ nét)</option>
+                            <option value="2perpage">2 phiếu / 1 trang A4 (Tiết kiệm giấy)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- KHỐI 2: DANH SÁCH VÕ SINH ĐƯỢC HLV XÉT ĐƯỢC THI -->
+                <div class="bg-white p-3.5 rounded-xl border border-gray-200 shadow-sm flex-1 flex flex-col min-h-0 space-y-2.5" style="min-height: 290px;">
+                    <div class="flex flex-wrap justify-between items-center gap-2 border-b border-gray-200 pb-2">
+                        <div>
+                            <span class="text-xs font-extrabold text-gray-800 uppercase">2. Danh sách võ sinh xét duyệt thi</span>
+                            <span id="examEligibleCountBadge" class="ml-1.5 bg-red-100 text-red-700 border border-red-200 text-xs font-extrabold px-2 py-0.5 rounded-full">0 võ sinh</span>
+                        </div>
+                        <div class="flex gap-1.5">
+                            <button type="button" onclick="window.toggleAllExamStudents(true)" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-2.5 py-1 rounded shadow-sm">
+                                ☑️ Chọn tất cả
+                            </button>
+                            <button type="button" onclick="window.toggleAllExamStudents(false)" class="bg-gray-200 hover:bg-gray-300 text-gray-800 text-xs font-bold px-2.5 py-1 rounded">
+                                Bỏ chọn
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Bộ lọc nhanh -->
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <select id="examModalFilterSource" onchange="window.refreshExamStudentList(true)" class="border border-red-300 rounded-md px-2 py-1.5 text-xs font-bold text-red-700 bg-red-50 outline-none">
+                            <option value="Được thi">✅ HLV xét: Được thi</option>
+                            <option value="All">📋 Tất cả đang học</option>
+                        </select>
+                        <select id="examModalFilterClub" onchange="window.refreshExamStudentList(true)" class="border border-gray-300 rounded-md px-2 py-1.5 text-xs font-bold text-blue-700 bg-blue-50 outline-none">
+                            <option value="All">- Tất cả CLB -</option>
+                        </select>
+                        <select id="examModalFilterBelt" onchange="window.refreshExamStudentList(true)" class="border border-gray-300 rounded-md px-2 py-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 outline-none">
+                            <option value="All">- Tất cả Cấp đai -</option>
+                        </select>
+                    </div>
+                    <div>
+                        <input type="text" id="examModalSearchName" oninput="window.refreshExamStudentList(false)" placeholder="🔍 Tìm nhanh tên võ sinh..." class="w-full border border-gray-300 rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-red-500">
+                    </div>
+
+                    <!-- Danh sách võ sinh có Checkbox -->
+                    <div id="examStudentChecklistContainer" class="flex-1 overflow-y-auto divide-y divide-gray-100 border border-gray-200 rounded-lg bg-gray-50 max-h-64"></div>
+                </div>
+
+            </div>
+
+            <!-- CỘT PHẢI (7 CỘT): XEM TRƯỚC PHIẾU IN THÔNG BÁO THI CẤP ĐAI -->
+            <div class="lg:col-span-7 bg-gray-200 flex flex-col min-h-0 overflow-hidden">
+                <div class="bg-white px-4 py-2.5 border-b border-gray-300 flex flex-wrap justify-between items-center gap-2 flex-shrink-0">
+                    <span class="text-xs font-extrabold text-gray-700 uppercase">
+                        👁️ Xem trước mẫu phiếu in (<span id="examPreviewCountText" class="text-red-600">0</span> phiếu được chọn)
+                    </span>
+                    <span class="text-xs text-gray-500 italic">Cố định: Họ và Tên - Giới tính - Ngày tháng năm sinh - Cấp đai</span>
+                </div>
+                <div id="examNoticePreviewScrollArea" class="flex-1 overflow-y-auto p-4 sm:p-6"></div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<script type="module">
+    import { getApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+    import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+
+    const app = getApp();
+    const db = getDatabase(app);
+
+    // SVG Placeholder cho Mã QR khi chưa tải ảnh
+    const defaultZaloQRPlaceholder = "data:image/svg+xml;utf8," + encodeURIComponent(`
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+        <rect width="200" height="200" fill="#ffffff" stroke="#93c5fd" stroke-width="4"/>
+        <rect x="18" y="18" width="48" height="48" fill="none" stroke="#1d4ed8" stroke-width="7"/>
+        <rect x="30" y="30" width="24" height="24" fill="#1d4ed8"/>
+        <rect x="134" y="18" width="48" height="48" fill="none" stroke="#1d4ed8" stroke-width="7"/>
+        <rect x="146" y="30" width="24" height="24" fill="#1d4ed8"/>
+        <rect x="18" y="134" width="48" height="48" fill="none" stroke="#1d4ed8" stroke-width="7"/>
+        <rect x="30" y="146" width="24" height="24" fill="#1d4ed8"/>
+        <text x="100" y="98" font-family="Arial, sans-serif" font-size="13" font-weight="bold" fill="#1d4ed8" text-anchor="middle">MÃ QR ZALO CLB</text>
+        <text x="100" y="118" font-family="Arial, sans-serif" font-size="11" fill="#4b5563" text-anchor="middle">(Bấm Tải QR Zalo)</text>
+    </svg>`);
+
+    const defaultFeeQRPlaceholder = "data:image/svg+xml;utf8," + encodeURIComponent(`
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+        <rect width="200" height="200" fill="#ffffff" stroke="#fca5a5" stroke-width="4"/>
+        <rect x="18" y="18" width="48" height="48" fill="none" stroke="#dc2626" stroke-width="7"/>
+        <rect x="30" y="30" width="24" height="24" fill="#dc2626"/>
+        <rect x="134" y="18" width="48" height="48" fill="none" stroke="#dc2626" stroke-width="7"/>
+        <rect x="146" y="30" width="24" height="24" fill="#dc2626"/>
+        <rect x="18" y="134" width="48" height="48" fill="none" stroke="#dc2626" stroke-width="7"/>
+        <rect x="30" y="146" width="24" height="24" fill="#dc2626"/>
+        <text x="100" y="98" font-family="Arial, sans-serif" font-size="13" font-weight="bold" fill="#dc2626" text-anchor="middle">QR LỆ PHÍ THI</text>
+        <text x="100" y="118" font-family="Arial, sans-serif" font-size="11" fill="#4b5563" text-anchor="middle">(Bấm Tải QR Thi)</text>
+    </svg>`);
+
+    const defaultClubLogoSVG = "data:image/svg+xml;utf8," + encodeURIComponent(`
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 350 350">
+        <g transform="translate(25, 0)">
+            <polygon points="150,12 275,65 255,250 150,335 45,250 25,65" fill="#0f0f0f" stroke="#dc2626" stroke-width="8"/>
+            <rect x="20" y="145" width="260" height="86" rx="10" fill="#0a0a0a" stroke="#a3a3a3" stroke-width="4"/>
+            <text x="150" y="192" font-family="Arial, sans-serif" font-size="42" font-weight="900" fill="#ffffff" text-anchor="middle">VĨ HỒ</text>
+            <text x="150" y="219" font-family="Arial, sans-serif" font-size="22" font-weight="900" fill="#ffffff" text-anchor="middle">TAEKWONDO</text>
+        </g>
+    </svg>`);
+
+    let examStudentsData = [];
+    let selectedExamStudentIndices = new Set();
+    let examConfig = JSON.parse(localStorage.getItem('clubExamNoticeConfig') || 'null') || {
+        examDateRaw: "",
+        examDateText: "Chưa cập nhật ngày thi",
+        examFeeAmount: "300.000",
+        zaloQRImage: "",
+        feeQRImage: "",
+        coachInfo: "HLV Trưởng: VĨ HỒ - SĐT: 0937.707.001",
+        note: "Võ sinh đi thi mặc võ phục chỉnh tề, có mặt trước giờ thi 30 phút để điểm danh và khởi động."
+    };
+
+    // Định dạng số tiền lệ phí thi khi nhập
+    window.formatExamFeeInputLive = function(inputEl) {
+        const digits = (inputEl.value || "").replace(/\D/g, '');
+        inputEl.value = digits ? parseInt(digits, 10).toLocaleString('vi-VN') : '';
+    };
+
+    function formatExamFeeDisplay(val) {
+        if (!val) return "Chưa cập nhật";
+        const digits = val.toString().replace(/\D/g, '');
+        if (!digits) return val.toString();
+        return parseInt(digits, 10).toLocaleString('vi-VN') + 'đ';
+    }
+
+    // Chuyển chuỗi tiếng Việt thành VIẾT LIỀN KHÔNG DẤU IN HOA (VD: NGUYENVANA, HOMYLAND2)
+    function toExamCompactNoToneUpper(str) {
+        if (!str) return "";
+        return removeTones(str).replace(/[^a-z0-9]/gi, '').toUpperCase();
+    }
+
+    // Tính mã Quý LPTQ1, LPTQ2, LPTQ3, LPTQ4 dựa vào tháng hiện tại
+    // Tháng 1,2,3 -> LPTQ1 | Tháng 4,5,6 -> LPTQ2 | Tháng 7,8,9 -> LPTQ3 | Tháng 10,11,12 -> LPTQ4
+    function getCurrentExamQuarterCode() {
+        const currentMonth = new Date().getMonth() + 1;
+        const quarter = Math.ceil(currentMonth / 3);
+        return `LPTQ${quarter}`;
+    }
+
+    // Chuẩn hóa ảnh QR vuông không bị méo khi in / chụp ảnh
+    function normalizeExamQRToSquare(dataUrl, boxSize, callback) {
+        if (!dataUrl) return callback("");
+        const img = new Image();
+        img.onload = function() {
+            const canvas = document.createElement('canvas');
+            canvas.width = boxSize;
+            canvas.height = boxSize;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, boxSize, boxSize);
+            const scale = Math.min(boxSize / img.width, boxSize / img.height);
+            const drawW = img.width * scale;
+            const drawH = img.height * scale;
+            ctx.drawImage(img, (boxSize - drawW) / 2, (boxSize - drawH) / 2, drawW, drawH);
+            callback(canvas.toDataURL('image/png', 0.95));
+        };
+        img.onerror = () => callback(dataUrl);
+        img.src = dataUrl;
+    }
+
+    function formatVNDate(dateStr) {
+        if (!dateStr) return "Chưa cập nhật";
+        const parts = dateStr.split('-');
+        return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : dateStr;
+    }
+
+    function removeTones(str) {
+        if (!str) return "";
+        return str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase().trim();
+    }
+
+    // Lấy trạng thái xét thi cấp mới nhất của võ sinh do HLV xét
+    function getStudentLatestExamStatus(student) {
+        if (!student || !student.dailyData) return "Chưa xét";
+        const selectedDateEl = document.getElementById('currentDate');
+        const targetDate = selectedDateEl && selectedDateEl.value ? selectedDateEl.value : null;
+
+        if (targetDate && student.dailyData[targetDate] && student.dailyData[targetDate].examStatus) {
+            return student.dailyData[targetDate].examStatus;
+        }
+
+        const keys = Object.keys(student.dailyData).sort();
+        if (keys.length === 0) return "Chưa xét";
+        for (let i = keys.length - 1; i >= 0; i--) {
+            const d = student.dailyData[keys[i]];
+            if (d && d.examStatus) return d.examStatus;
+        }
+        return "Chưa xét";
+    }
+
+    function getStudentLatestLearnStatus(student) {
+        if (!student || !student.dailyData) return "Đang học";
+        const keys = Object.keys(student.dailyData).sort();
+        if (keys.length === 0) return "Đang học";
+        return student.dailyData[keys[keys.length - 1]].status || "Đang học";
+    }
+
+    // Tự động gắn nút trên thanh Menu và trong Tab Admin mà không sửa HTML gốc
+    function injectAdminExamNoticeButtons() {
+        const navBar = document.querySelector('nav.flex.space-x-6.overflow-x-auto');
+        if (navBar && !document.getElementById('nav-examnotice-btn')) {
+            const navBtn = document.createElement('button');
+            navBtn.id = 'nav-examnotice-btn';
+            navBtn.type = 'button';
+            navBtn.onclick = () => window.openExamNoticeModal();
+            navBtn.className = 'hidden text-gray-500 hover:text-red-600 py-3.5 px-2 text-sm font-bold whitespace-nowrap flex items-center gap-1.5';
+            navBtn.innerHTML = `<span>🏆 In Thông Báo Thi (Admin)</span><span id="navExamEligibleBadge" class="bg-red-100 text-red-700 text-xs font-extrabold px-2 py-0.5 rounded-full">0</span>`;
+            const trashTab = document.getElementById('nav-trash');
+            if (trashTab) {
+                navBar.insertBefore(navBtn, trashTab);
+            } else {
+                navBar.appendChild(navBtn);
+            }
+        }
+
+        const adminToolbarBtnGroup = document.querySelector('#admin .flex.flex-wrap.gap-1\\.5.items-center.w-full.xl\\:w-auto.justify-end');
+        if (adminToolbarBtnGroup && !document.getElementById('btnOpenExamNoticeAdmin')) {
+            const btn = document.createElement('button');
+            btn.id = 'btnOpenExamNoticeAdmin';
+            btn.type = 'button';
+            btn.onclick = () => window.openExamNoticeModal();
+            btn.className = 'bg-red-600 text-white px-3 py-1.5 rounded-md text-xs font-extrabold hover:bg-red-700 shadow-sm flex items-center gap-1';
+            btn.title = 'In thông báo thi cấp đai cho tất cả võ sinh được HLV xét Được thi';
+            btn.innerHTML = `🖨️ In Thông Báo Thi Cấp Đai (<span id="adminBtnExamEligibleCount">0</span>)`;
+            adminToolbarBtnGroup.insertBefore(btn, adminToolbarBtnGroup.firstChild);
+        }
+
+        updateAdminExamButtonVisibility();
+    }
+
+    function updateAdminExamButtonVisibility() {
+        const role = localStorage.getItem('currentRole');
+        const navBtn = document.getElementById('nav-examnotice-btn');
+        const adminBtn = document.getElementById('btnOpenExamNoticeAdmin');
+        if (navBtn) navBtn.classList.toggle('hidden', role !== 'Admin');
+        if (adminBtn) adminBtn.classList.toggle('hidden', role !== 'Admin');
+    }
+
+    function updateEligibleBadgesCount() {
+        const eligibleCount = examStudentsData.filter(st => st && getStudentLatestLearnStatus(st) !== 'Nghỉ luôn' && getStudentLatestExamStatus(st) === 'Được thi').length;
+        const navBadge = document.getElementById('navExamEligibleBadge');
+        const adminBtnBadge = document.getElementById('adminBtnExamEligibleCount');
+        if (navBadge) navBadge.innerText = eligibleCount;
+        if (adminBtnBadge) adminBtnBadge.innerText = eligibleCount;
+    }
+
+    // Bọc hàm applyRole để tự động ẩn/hiện đúng theo tài khoản Admin
+    const originalApplyRole = window.applyRole;
+    if (typeof originalApplyRole === 'function') {
+        window.applyRole = function(...args) {
+            const res = originalApplyRole.apply(this, args);
+            injectAdminExamNoticeButtons();
+            updateAdminExamButtonVisibility();
+            return res;
+        };
+    }
+
+    // Đồng bộ dữ liệu từ Firebase
+    onValue(ref(db, 'students'), (snapshot) => {
+        if (!snapshot.exists()) {
+            examStudentsData = [];
+        } else {
+            const raw = snapshot.val();
+            examStudentsData = Array.isArray(raw) ? raw : Object.values(raw);
+        }
+        updateEligibleBadgesCount();
+        const modal = document.getElementById('examNoticeModal');
+        if (modal && !modal.classList.contains('hidden')) {
+            window.refreshExamStudentList(false);
+        }
+    });
+
+    onValue(ref(db, 'examNoticeConfig'), (snapshot) => {
+        if (snapshot.exists() && snapshot.val()) {
+            examConfig = { ...examConfig, ...snapshot.val() };
+            localStorage.setItem('clubExamNoticeConfig', JSON.stringify(examConfig));
+        }
+    });
+
+    // Mở Modal In Thông Báo Thi Cấp Đai
+    window.openExamNoticeModal = function() {
+        if (localStorage.getItem('currentRole') !== 'Admin') {
+            return alert("Chỉ tài khoản Admin mới có quyền sử dụng chức năng In thông báo thi cấp đai!");
+        }
+
+        // Gợi ý lấy thông tin HLV hoặc QR từ cài đặt CLB nếu chưa thiết lập
+        const savedPaymentCfg = JSON.parse(localStorage.getItem('clubPaymentConfig') || 'null');
+        if (savedPaymentCfg) {
+            if (!examConfig.coachInfo && (savedPaymentCfg.coachName || savedPaymentCfg.coachPhone)) {
+                examConfig.coachInfo = `HLV Trưởng: ${savedPaymentCfg.coachName || 'VĨ HỒ'} - SĐT: ${savedPaymentCfg.coachPhone || ''}`;
+            }
+            if (!examConfig.feeQRImage && savedPaymentCfg.qrImage) {
+                examConfig.feeQRImage = savedPaymentCfg.qrImage;
+            }
+        }
+
+        document.getElementById('examCfgDateInput').value = examConfig.examDateRaw || "";
+        document.getElementById('examCfgDateTextInput').value = examConfig.examDateText || "";
+        document.getElementById('examCfgFeeAmountInput').value = examConfig.examFeeAmount || "";
+        document.getElementById('examCfgCoachInfoInput').value = examConfig.coachInfo || "";
+        document.getElementById('examCfgNoteInput').value = examConfig.note || "";
+        document.getElementById('examCfgZaloQRPreview').src = examConfig.zaloQRImage || defaultZaloQRPlaceholder;
+        document.getElementById('examCfgFeeQRPreview').src = examConfig.feeQRImage || defaultFeeQRPlaceholder;
+
+        // Cập nhật danh sách CLB và Cấp đai vào bộ lọc
+        const clubs = Array.from(new Set(examStudentsData.map(s => s && s.club).filter(Boolean))).sort();
+        const clubSelect = document.getElementById('examModalFilterClub');
+        clubSelect.innerHTML = `<option value="All">- Tất cả CLB -</option>` + clubs.map(c => `<option value="${c}">${c}</option>`).join('');
+
+        const beltLevels = ["Cấp 10", "Cấp 9", "Cấp 8", "Cấp 7", "Cấp 6", "Cấp 5", "Cấp 4", "Cấp 3", "Cấp 2", "Cấp 1", "1 Đẳng", "2 Đẳng", "3 Đẳng", "4 Đẳng", "5 Đẳng", "6 Đẳng"];
+        const beltSelect = document.getElementById('examModalFilterBelt');
+        beltSelect.innerHTML = `<option value="All">- Tất cả Cấp đai -</option>` + beltLevels.map(b => `<option value="${b}">${b}</option>`).join('');
+
+        window.refreshExamStudentList(true);
+        window.toggleModal('examNoticeModal', 'open');
+    };
+
+    window.syncExamDateInput = function() {
+        const rawDate = document.getElementById('examCfgDateInput').value;
+        examConfig.examDateRaw = rawDate;
+        if (rawDate) {
+            document.getElementById('examCfgDateTextInput').value = `Ngày ${formatVNDate(rawDate)}`;
+        }
+        window.onExamConfigLiveChange();
+    };
+
+    window.handleExamQRUpload = function(event, qrType) {
+        const file = event.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            normalizeExamQRToSquare(e.target.result, 420, (squareQR) => {
+                if (qrType === 'zalo') {
+                    examConfig.zaloQRImage = squareQR;
+                    document.getElementById('examCfgZaloQRPreview').src = squareQR;
+                } else {
+                    examConfig.feeQRImage = squareQR;
+                    document.getElementById('examCfgFeeQRPreview').src = squareQR;
+                }
+                window.saveExamNoticeCommonConfig(false);
+                window.renderExamNoticePreviews();
+            });
+        };
+        reader.readAsDataURL(file);
+        event.target.value = "";
+    };
+
+    window.useDefaultBankQRForExam = function() {
+        const savedPaymentCfg = JSON.parse(localStorage.getItem('clubPaymentConfig') || 'null');
+        if (savedPaymentCfg && savedPaymentCfg.qrImage) {
+            examConfig.feeQRImage = savedPaymentCfg.qrImage;
+            document.getElementById('examCfgFeeQRPreview').src = examConfig.feeQRImage;
+            window.saveExamNoticeCommonConfig(false);
+            window.renderExamNoticePreviews();
+        } else {
+            alert("Chưa có Mã QR Ngân hàng trong phần Cài đặt QR & HLV Trưởng!");
+        }
+    };
+
+    window.clearExamQR = function(qrType) {
+        if (qrType === 'zalo') {
+            examConfig.zaloQRImage = "";
+            document.getElementById('examCfgZaloQRPreview').src = defaultZaloQRPlaceholder;
+        } else {
+            examConfig.feeQRImage = "";
+            document.getElementById('examCfgFeeQRPreview').src = defaultFeeQRPlaceholder;
+        }
+        window.saveExamNoticeCommonConfig(false);
+        window.renderExamNoticePreviews();
+    };
+
+    window.onExamConfigLiveChange = function() {
+        examConfig.examDateRaw = document.getElementById('examCfgDateInput').value;
+        examConfig.examDateText = document.getElementById('examCfgDateTextInput').value.trim();
+        examConfig.examFeeAmount = document.getElementById('examCfgFeeAmountInput').value.trim();
+        examConfig.coachInfo = document.getElementById('examCfgCoachInfoInput').value.trim();
+        examConfig.note = document.getElementById('examCfgNoteInput').value.trim();
+        window.saveExamNoticeCommonConfig(false);
+        window.renderExamNoticePreviews();
+    };
+
+    window.saveExamNoticeCommonConfig = function(showAlert = false) {
+        examConfig.examDateRaw = document.getElementById('examCfgDateInput').value;
+        examConfig.examDateText = document.getElementById('examCfgDateTextInput').value.trim();
+        examConfig.examFeeAmount = document.getElementById('examCfgFeeAmountInput').value.trim();
+        examConfig.coachInfo = document.getElementById('examCfgCoachInfoInput').value.trim();
+        examConfig.note = document.getElementById('examCfgNoteInput').value.trim();
+        localStorage.setItem('clubExamNoticeConfig', JSON.stringify(examConfig));
+        set(ref(db, 'examNoticeConfig'), examConfig);
+        if (showAlert) {
+            alert("✅ Đã lưu cài đặt chung cho Phiếu Thông Báo Thi Cấp Đai!");
+        }
+    };
+
+    // Lọc & hiển thị danh sách võ sinh được HLV xét "Được thi"
+    function getFilteredExamCandidateIndices() {
+        const sourceMode = document.getElementById('examModalFilterSource').value;
+        const clubFilter = document.getElementById('examModalFilterClub').value;
+        const beltFilter = document.getElementById('examModalFilterBelt').value;
+        const searchName = document.getElementById('examModalSearchName').value.trim();
+
+        const list = [];
+        examStudentsData.forEach((st, idx) => {
+            if (!st || !st.name) return;
+            if (getStudentLatestLearnStatus(st) === 'Nghỉ luôn') return;
+
+            const examStatus = getStudentLatestExamStatus(st);
+            if (sourceMode === 'Được thi' && examStatus !== 'Được thi') return;
+            if (clubFilter !== 'All' && st.club !== clubFilter) return;
+            if (beltFilter !== 'All' && (st.belt || 'Cấp 10') !== beltFilter) return;
+
+            if (searchName) {
+                const qNorm = removeTones(searchName);
+                const nameNorm = removeTones(st.name);
+                if (!nameNorm.includes(qNorm) && !st.name.toLowerCase().includes(searchName.toLowerCase())) return;
+            }
+            list.push(idx);
+        });
+
+        // Sắp xếp theo tên A-Z
+        list.sort((idxA, idxB) => {
+            const nameA = (examStudentsData[idxA].name || "").trim();
+            const nameB = (examStudentsData[idxB].name || "").trim();
+            const firstA = nameA.split(/\s+/).pop() || "";
+            const firstB = nameB.split(/\s+/).pop() || "";
+            const cmp = firstA.localeCompare(firstB, 'vi', { sensitivity: 'base' });
+            return cmp !== 0 ? cmp : nameA.localeCompare(nameB, 'vi', { sensitivity: 'base' });
+        });
+
+        return list;
+    }
+
+    window.refreshExamStudentList = function(autoSelectAllFiltered = false) {
+        const filteredIndices = getFilteredExamCandidateIndices();
+        if (autoSelectAllFiltered) {
+            selectedExamStudentIndices = new Set(filteredIndices);
+        }
+
+        const container = document.getElementById('examStudentChecklistContainer');
+        document.getElementById('examEligibleCountBadge').innerText = `${filteredIndices.length} võ sinh`;
+
+        if (filteredIndices.length === 0) {
+            container.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">Không có võ sinh nào khớp điều kiện lọc (Hoặc HLV chưa tích chọn "Được thi" ở Tab Điểm danh).</div>`;
+            window.renderExamNoticePreviews();
+            return;
+        }
+
+        container.innerHTML = filteredIndices.map((studentIdx, orderIdx) => {
+            const st = examStudentsData[studentIdx];
+            const isChecked = selectedExamStudentIndices.has(studentIdx);
+            const examSt = getStudentLatestExamStatus(st);
+            const badgeHtml = examSt === 'Được thi'
+                ? `<span class="bg-green-100 text-green-700 border border-green-300 text-xs font-bold px-1.5 py-0.5 rounded">Được thi</span>`
+                : `<span class="bg-gray-100 text-gray-600 border border-gray-300 text-xs font-bold px-1.5 py-0.5 rounded">${examSt}</span>`;
+
+            return `
+                <label class="flex items-center justify-between px-3 py-2 hover:bg-red-50 cursor-pointer transition ${isChecked ? 'bg-white' : 'opacity-60'}">
+                    <div class="flex items-center gap-2.5 min-w-0 pr-2">
+                        <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="window.toggleSingleExamStudent(${studentIdx}, this.checked)" class="rounded text-red-600 focus:ring-0 w-4 h-4 cursor-pointer">
+                        <div class="min-w-0">
+                            <div class="text-xs font-extrabold text-gray-900 uppercase truncate">${orderIdx + 1}. ${st.name}</div>
+                            <div class="text-xs text-gray-600">${st.gender || 'Nam'} • Sinh: ${formatVNDate(st.dob)} • <b class="text-blue-700">${st.belt || 'Cấp 10'}</b></div>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1.5 flex-shrink-0">
+                        ${badgeHtml}
+                    </div>
+                </label>
+            `;
+        }).join('');
+
+        window.renderExamNoticePreviews();
+    };
+
+    window.toggleSingleExamStudent = function(studentIdx, isChecked) {
+        if (isChecked) selectedExamStudentIndices.add(studentIdx);
+        else selectedExamStudentIndices.delete(studentIdx);
+        window.renderExamNoticePreviews();
+    };
+
+    window.toggleAllExamStudents = function(selectAll) {
+        const filteredIndices = getFilteredExamCandidateIndices();
+        if (selectAll) {
+            filteredIndices.forEach(idx => selectedExamStudentIndices.add(idx));
+        } else {
+            filteredIndices.forEach(idx => selectedExamStudentIndices.delete(idx));
+        }
+        window.refreshExamStudentList(false);
+    };
+
+    // Tạo HTML cho 1 Phiếu Thông Báo Thi Cấp Đai
+    function buildExamSlipHTML(student, studentIdx, isPrintMode = false, forcePageBreak = false) {
+        const clubLogo = localStorage.getItem('clubLogoBase64') || defaultClubLogoSVG;
+        const zaloQRSrc = examConfig.zaloQRImage || defaultZaloQRPlaceholder;
+        const feeQRSrc = examConfig.feeQRImage || defaultFeeQRPlaceholder;
+        const displayExamDate = examConfig.examDateText || (examConfig.examDateRaw ? formatVNDate(examConfig.examDateRaw) : "Chưa cập nhật ngày thi");
+        const displayExamFee = formatExamFeeDisplay(examConfig.examFeeAmount);
+        const displayCoachInfo = examConfig.coachInfo || "Chưa cập nhật thông tin HLV";
+        const displayNote = examConfig.note || "Chưa có ghi chú.";
+
+        // Tự động tạo Nội dung chuyển khoản: <TENVOSINH> - <TENCLB> - <LPTQ1/2/3/4 theo tháng hiện tại>
+        const compactStudentName = toExamCompactNoToneUpper(student.name || "VOSINH");
+        const rawClubName = (!student.club || student.club === "Chưa phân CLB") ? "CLBVIHO" : student.club;
+        const compactClubName = toExamCompactNoToneUpper(rawClubName);
+        const quarterCode = getCurrentExamQuarterCode();
+        const autoTransferSyntax = `${compactStudentName} - ${compactClubName} - ${quarterCode}`;
+
+        const actionBarHtml = !isPrintMode ? `
+            <div class="flex justify-between items-center bg-gray-900 text-white px-4 py-2 rounded-t-xl -mt-6 -mx-7 mb-4 border-b-2 border-red-500">
+                <span class="text-xs font-bold text-yellow-300 uppercase">📋 Phiếu báo thi: ${student.name}</span>
+                <button type="button" onclick="window.copySingleExamSlipImage(${studentIdx}, this)" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold px-3 py-1 rounded shadow transition">
+                    📸 Sao chép ảnh phiếu gửi Zalo
+                </button>
+            </div>
+        ` : '';
+
+        return `
+            <div id="${isPrintMode ? `print-exam-slip-${studentIdx}` : `preview-exam-slip-${studentIdx}`}" class="exam-slip-card ${forcePageBreak ? 'exam-slip-page-break' : ''}">
+                ${actionBarHtml}
+                <!-- HEADER CLB & TIÊU ĐỀ PHIẾU -->
+                <div class="flex items-center gap-4 border-b-2 border-red-600 pb-4 mb-4">
+                    <div style="width: 80px; height: 80px;" class="flex items-center justify-center bg-white rounded-xl p-1 flex-shrink-0">
+                        <img src="${clubLogo}" alt="Logo CLB" style="max-width: 76px; max-height: 76px; width: auto; height: auto; display: block; margin: 0 auto;">
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div class="text-xl font-extrabold text-red-600 uppercase leading-tight">CLB TAEKWONDO VĨ HỒ</div>
+                        <div class="text-base font-extrabold text-gray-900 uppercase mt-0.5">PHIẾU THÔNG BÁO THI CẤP ĐAI</div>
+                        <div class="text-xs font-semibold text-gray-500 mt-0.5">Ngày lập phiếu: ${new Date().toLocaleDateString('vi-VN')}</div>
+                    </div>
+                    <div class="text-right flex-shrink-0">
+                        <div class="text-xs font-extrabold text-gray-500 uppercase mb-1">Ngày thi chính thức</div>
+                        <div class="exam-date-pill">${displayExamDate}</div>
+                    </div>
+                </div>
+
+                <!-- I. THÔNG TIN CỐ ĐỊNH TỪ HỒ SƠ HỌC VIÊN (HỌ VÀ TÊN - GIỚI TÍNH - NGÀY THÁNG NĂM SINH - CẤP ĐAI) -->
+                <div class="bg-gray-50 rounded-xl p-4 border border-gray-300 mb-4">
+                    <div class="text-xs font-extrabold text-red-700 uppercase mb-2.5 border-b border-gray-200 pb-1">
+                        I. Thông tin Võ sinh dự thi
+                    </div>
+                    <div class="grid grid-cols-12 gap-3 text-sm items-center">
+                        <div class="col-span-7 flex justify-between items-center border-b border-dashed border-gray-300 pb-2 pr-2">
+                            <span class="text-gray-600 font-semibold">Họ và Tên:</span>
+                            <span class="text-base font-extrabold text-gray-900 uppercase">${student.name || ''}</span>
+                        </div>
+                        <div class="col-span-5 flex justify-between items-center border-b border-dashed border-gray-300 pb-2 pl-2">
+                            <span class="text-gray-600 font-semibold">Giới tính:</span>
+                            <b class="text-gray-900 font-extrabold">${student.gender || 'Nam'}</b>
+                        </div>
+                        <div class="col-span-7 flex justify-between items-center pt-1 pr-2">
+                            <span class="text-gray-600 font-semibold">Ngày tháng năm sinh:</span>
+                            <b class="text-gray-900 font-extrabold">${formatVNDate(student.dob)}</b>
+                        </div>
+                        <div class="col-span-5 flex justify-between items-center pt-1 pl-2">
+                            <span class="text-gray-600 font-semibold">Cấp đai hiện tại:</span>
+                            <b class="text-blue-700 font-extrabold text-base">${student.belt || 'Cấp 10'}</b>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- II. THÔNG TIN KỲ THI & HUẤN LUYỆN VIÊN -->
+                <div class="bg-red-50 rounded-xl p-4 border border-red-200 mb-4 space-y-2.5 text-sm">
+                    <div class="text-xs font-extrabold text-red-800 uppercase border-b border-red-200 pb-1">
+                        II. Thông tin Kỳ thi & Huấn Luyện Viên
+                    </div>
+                    <div class="flex justify-between items-center">
+                        <span class="text-gray-700 font-bold">📅 Thời gian / Ngày thi:</span>
+                        <span class="font-extrabold text-red-700">${displayExamDate}</span>
+                    </div>
+                    <!-- 1. LỆ PHÍ THI (NẰM BÊN DƯỚI THỜI GIAN & NGÀY THI) -->
+                    <div class="flex justify-between items-center border-t border-dashed border-red-200 pt-2">
+                        <span class="text-gray-700 font-bold">💰 Lệ phí thi:</span>
+                        <span class="font-extrabold text-red-600 text-base">${displayExamFee}</span>
+                    </div>
+                    <!-- 2. NỘI DUNG CHUYỂN KHOẢN TỰ ĐỘNG (TENVOSINH - TENCLB - LPTQ1/2/3/4) -->
+                    <div class="flex justify-between items-center gap-3 border-t border-dashed border-red-200 pt-2">
+                        <span class="text-gray-700 font-bold whitespace-nowrap">🏦 Nội dung chuyển khoản:</span>
+                        <span class="font-extrabold text-red-700 bg-white px-3 py-1 rounded-lg border border-red-300 text-right tracking-wide">${autoTransferSyntax}</span>
+                    </div>
+                    <!-- THÔNG TIN HLV -->
+                    <div class="flex justify-between items-start gap-4 border-t border-dashed border-red-200 pt-2">
+                        <span class="text-gray-700 font-bold whitespace-nowrap">🥋 Thông tin HLV:</span>
+                        <span class="font-extrabold text-gray-900 text-right whitespace-pre-line">${displayCoachInfo}</span>
+                    </div>
+                    <!-- GHI CHÚ -->
+                    <div class="border-t border-dashed border-red-200 pt-2">
+                        <div class="text-gray-700 font-bold mb-1">📝 Ghi chú / Dặn dò:</div>
+                        <div class="bg-white rounded-lg p-2.5 border border-red-200 text-xs font-semibold text-gray-800 whitespace-pre-line leading-relaxed">${displayNote}</div>
+                    </div>
+                </div>
+
+                <!-- III. MÃ QR NHÓM ZALO CLB & MÃ QR ĐÓNG LỆ PHÍ THI -->
+                <div class="grid grid-cols-2 gap-4 bg-gray-50 p-3.5 rounded-xl border border-gray-300">
+                    <div class="bg-white p-3 rounded-xl border-2 border-blue-500 flex flex-col items-center justify-center text-center">
+                        <div class="text-xs font-extrabold text-blue-700 uppercase mb-1.5">💬 MÃ QR NHÓM ZALO CLB</div>
+                        <div class="exam-qr-box">
+                            <img src="${zaloQRSrc}" alt="Mã QR Nhóm Zalo CLB">
+                        </div>
+                        <div class="text-xs text-gray-600 font-medium mt-1.5">Quét mã tham gia nhóm Zalo nhận thông báo kỳ thi</div>
+                    </div>
+                    <div class="bg-white p-3 rounded-xl border-2 border-red-500 flex flex-col items-center justify-center text-center">
+                        <div class="text-xs font-extrabold text-red-700 uppercase mb-1.5">🏦 MÃ QR ĐÓNG LỆ PHÍ THI</div>
+                        <div class="exam-qr-box">
+                            <img src="${feeQRSrc}" alt="Mã QR Đóng Lệ Phí Thi">
+                        </div>
+                        <div class="text-xs text-gray-600 font-medium mt-1.5">Quét mã QR để hoàn tất lệ phí dự thi thăng cấp đai</div>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    window.renderExamNoticePreviews = function() {
+        const previewArea = document.getElementById('examNoticePreviewScrollArea');
+        const selectedArr = Array.from(selectedExamStudentIndices).filter(idx => examStudentsData[idx]);
+        document.getElementById('examPreviewCountText').innerText = selectedArr.length;
+        document.getElementById('btnPrintExamCount').innerText = selectedArr.length;
+
+        if (selectedArr.length === 0) {
+            previewArea.innerHTML = `
+                <div class="bg-white rounded-2xl p-8 text-center border border-gray-300 shadow-sm max-w-lg mx-auto mt-8">
+                    <div class="text-3xl mb-2">🖨️</div>
+                    <div class="text-sm font-extrabold text-gray-800 uppercase">Chưa có võ sinh nào được chọn</div>
+                    <p class="text-xs text-gray-500 mt-1">Vui lòng tích chọn các võ sinh được HLV xét "Được thi" ở danh sách bên trái để xem trước và in phiếu.</p>
+                </div>`;
+            return;
+        }
+
+        previewArea.innerHTML = selectedArr.map(idx => buildExamSlipHTML(examStudentsData[idx], idx, false, false)).join('');
+    };
+
+    // In hàng loạt tất cả phiếu thông báo thi đã chọn
+    window.printSelectedExamNotices = function() {
+        const selectedArr = Array.from(selectedExamStudentIndices).filter(idx => examStudentsData[idx]);
+        if (selectedArr.length === 0) {
+            return alert("Vui lòng chọn ít nhất 1 võ sinh để in thông báo thi cấp đai!");
+        }
+
+        const breakMode = document.getElementById('examCfgPrintBreakMode').value;
+        const printRoot = document.getElementById('examNoticePrintRoot');
+
+        printRoot.innerHTML = selectedArr.map((idx, pos) => {
+            const isLast = pos === selectedArr.length - 1;
+            const shouldBreak = !isLast && (breakMode === '1perpage' || (breakMode === '2perpage' && (pos + 1) % 2 === 0));
+            return buildExamSlipHTML(examStudentsData[idx], idx, true, shouldBreak);
+        }).join('');
+
+        printRoot.classList.remove('hidden');
+        document.body.classList.add('printing-exam-notices');
+
+        setTimeout(() => {
+            window.print();
+            setTimeout(() => {
+                document.body.classList.remove('printing-exam-notices');
+                printRoot.classList.add('hidden');
+            }, 500);
+        }, 250);
+    };
+
+    // Sao chép 1 phiếu báo thi thành hình ảnh để dán qua Zalo (Ctrl+V)
+    window.copySingleExamSlipImage = async function(studentIdx, btnEl) {
+        const cardEl = document.getElementById(`preview-exam-slip-${studentIdx}`);
+        if (!cardEl || typeof html2canvas === 'undefined') return;
+
+        const originalLabel = btnEl.innerHTML;
+        btnEl.disabled = true;
+        btnEl.innerHTML = "⏳ Đang tạo ảnh...";
+
+        try {
+            const canvas = await html2canvas(cardEl, {
+                scale: 2,
+                backgroundColor: "#ffffff",
+                useCORS: true,
+                logging: false
+            });
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+            if (navigator.clipboard && window.ClipboardItem) {
+                await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+                alert(`✅ Đã sao chép ảnh Phiếu Báo Thi của võ sinh "${examStudentsData[studentIdx].name}"!\nBạn có thể mở Zalo và bấm Ctrl+V để gửi ngay.`);
+            } else {
+                const link = document.createElement('a');
+                link.download = `Phieu_Bao_Thi_${examStudentsData[studentIdx].name}.png`;
+                link.href = canvas.toDataURL('image/png');
+                link.click();
+            }
+        } catch (e) {
+            console.error(e);
+            alert("Trình duyệt không hỗ trợ copy trực tiếp, vui lòng dùng nút In để xuất PDF/In giấy.");
+        } finally {
+            btnEl.disabled = false;
+            btnEl.innerHTML = originalLabel;
+        }
+    };
+
+    // Khởi tạo nút ngay khi trang tải xong
+    injectAdminExamNoticeButtons();
+</script>
+<!-- ================= KẾT THÚC MODULE THÔNG BÁO THI CẤP ĐAI ================= -->
+<!-- ================= MODULE IN PHIẾU BÁO HỌC PHÍ HÀNG LOẠT THEO CLB (BẢN NÂNG CẤP) ================= -->
+<style>
+    #batchTuitionPrintRoot, #batchTuitionPrintRoot * {
+        font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif !important;
+        letter-spacing: normal !important;
+        box-sizing: border-box;
+    }
+    .batch-tuition-slip-card {
+        width: 680px;
+        min-width: 680px;
+        max-width: 680px;
+        background-color: #ffffff;
+        border: 4px solid #dc2626;
+        border-radius: 16px;
+        padding: 28px;
+        margin: 0 auto 24px auto;
+        box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15);
+        page-break-inside: avoid;
+        break-inside: avoid;
+    }
+    .club-chip-btn {
+        transition: all 0.15s ease;
+    }
+    .club-chip-btn.active {
+        background-color: #dc2626 !important;
+        color: #ffffff !important;
+        border-color: #dc2626 !important;
+    }
+    /* Nút xóa tháng nằm gọn trong ô tháng màu đỏ */
+    .month-remove-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 18px;
+        height: 18px;
+        margin-left: 8px;
+        border-radius: 9999px;
+        background-color: rgba(0, 0, 0, 0.25);
+        color: #ffffff;
+        font-size: 12px;
+        font-weight: 900;
+        line-height: 1;
+        cursor: pointer;
+        transition: background-color 0.15s;
+    }
+    .month-remove-btn:hover {
+        background-color: #111827;
+    }
+
+    /* Cấu hình in hàng loạt Phiếu Báo Học Phí không ảnh hưởng tới in đơn lẻ và in Thi cấp đai */
+    @media print {
+        .no-print-capture {
+            display: none !important;
+            visibility: hidden !important;
+        }
+        body.printing-batch-tuition {
+            height: auto !important;
+            width: auto !important;
+            overflow: visible !important;
+            background: #ffffff !important;
+            display: block !important;
+        }
+        body.printing-batch-tuition > *:not(#batchTuitionPrintRoot) {
+            display: none !important;
+            visibility: hidden !important;
+        }
+        body.printing-batch-tuition #printableTuitionSlip,
+        body.printing-batch-tuition #printableTuitionSlip *,
+        body.printing-batch-tuition #examNoticePrintRoot,
+        body.printing-batch-tuition #examNoticePrintRoot * {
+            display: none !important;
+            visibility: hidden !important;
+        }
+        body.printing-batch-tuition #batchTuitionPrintRoot,
+        body.printing-batch-tuition #batchTuitionPrintRoot * {
+            visibility: visible !important;
+        }
+        body.printing-batch-tuition #batchTuitionPrintRoot .no-print-capture {
+            display: none !important;
+            visibility: hidden !important;
+        }
+        body.printing-batch-tuition #batchTuitionPrintRoot {
+            display: block !important;
+            position: static !important;
+            width: 100% !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            background: #ffffff !important;
+        }
+        body.printing-batch-tuition .batch-tuition-slip-card {
+            width: 100% !important;
+            min-width: 0 !important;
+            max-width: 100% !important;
+            box-shadow: none !important;
+            border: 2.5px solid #dc2626 !important;
+            margin: 0 0 14mm 0 !important;
+            padding: 20px 24px !important;
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
+        }
+        body.printing-batch-tuition .batch-tuition-page-break {
+            page-break-after: always !important;
+            break-after: page !important;
+            margin-bottom: 0 !important;
+        }
+    }
+</style>
+
+<!-- VÙNG IN HÀNG LOẠT PHIẾU BÁO HỌC PHÍ -->
+<div id="batchTuitionPrintRoot" class="hidden"></div>
+
+<!-- MODAL QUẢN LÝ & IN HÀNG LOẠT PHIẾU BÁO HỌC PHÍ THEO CLB -->
+<div id="batchTuitionModal" onclick="if(event.target === this) window.toggleModal('batchTuitionModal', 'close')" class="hidden fixed inset-0 bg-gray-900 bg-opacity-80 overflow-y-auto h-full w-full z-50 flex items-center justify-center p-2 sm:p-4">
+    <div class="relative mx-auto border w-full max-w-7xl shadow-2xl rounded-2xl bg-white overflow-hidden my-auto flex flex-col" style="height: 94vh; max-height: 94vh;">
+        
+        <!-- Header Modal -->
+        <div class="bg-gray-900 px-5 py-3 flex flex-wrap justify-between items-center text-white flex-shrink-0 border-b-2 border-red-600 gap-2">
+            <div class="flex items-center gap-2.5">
+                <span class="text-xl">🧾</span>
+                <div>
+                    <h3 class="text-sm sm:text-base font-extrabold uppercase text-yellow-400 tracking-wide">In Phiếu Thông Báo Học Phí Hàng Loạt Theo CLB</h3>
+                    <p class="text-xs text-gray-300">Sửa trực tiếp học phí & xóa tháng miễn giảm trên từng phiếu • Tự động đồng bộ STT với danh sách tổng</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2">
+                <button type="button" id="btnBatchTuitionOpenQRSettings" onclick="window.openPaymentSettingsModal()" class="bg-gray-700 hover:bg-gray-600 text-xs font-bold px-3 py-2 rounded-lg border border-gray-500">
+                    ⚙️ Cài đặt QR / HLV
+                </button>
+                <button type="button" onclick="window.printSelectedBatchTuitionSlips()" class="bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-extrabold px-4 py-2 rounded-lg shadow-md transition flex items-center gap-1.5">
+                    🖨️ In tất cả phiếu đã chọn (<span id="btnPrintBatchTuitionCount">0</span>)
+                </button>
+                <button type="button" onclick="window.toggleModal('batchTuitionModal', 'close')" class="text-gray-300 hover:text-white text-2xl font-bold leading-none ml-2">&times;</button>
+            </div>
+        </div>
+
+        <!-- Body chia 2 cột: Cột trái (Cài đặt & Chọn CLB/Võ sinh) | Cột phải (Xem trước & Chỉnh sửa từng phiếu) -->
+        <div class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+            
+            <!-- CỘT TRÁI (5 CỘT): CẤU HÌNH HỌC PHÍ & LỰA CHỌN THEO CÂU LẠC BỘ -->
+            <div class="lg:col-span-5 border-r border-gray-200 flex flex-col min-h-0 bg-gray-50 overflow-y-auto p-3.5 space-y-3.5">
+                
+                <!-- KHỐI 1: CÀI ĐẶT CHUNG CHO PHIẾU BÁO HỌC PHÍ -->
+                <div class="bg-white p-3.5 rounded-xl border border-red-200 shadow-sm space-y-3">
+                    <div class="flex justify-between items-center border-b border-gray-200 pb-2">
+                        <span class="text-xs font-extrabold text-red-700 uppercase">1. Cài đặt mặc định cho đợt báo học phí</span>
+                        <button type="button" onclick="window.resetAllBatchSlipsCustomState()" class="text-xs font-bold text-blue-600 hover:underline" title="Đặt lại toàn bộ các phiếu về mức tiền và số tháng mặc định">
+                            ↺ Đặt lại tất cả phiếu
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 mb-1">📅 Tháng thông báo mốc:</label>
+                            <input type="month" id="batchTuitionBaseMonth" onchange="window.onBatchBaseMonthOrModeChange()" class="w-full border border-red-300 rounded-lg px-2.5 py-1.5 text-xs font-extrabold text-red-700 bg-red-50 outline-none focus:border-red-600">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 mb-1">💰 Học phí mặc định / 1 tháng:</label>
+                            <input type="text" id="batchTuitionDefaultFee" inputmode="numeric" oninput="window.formatCurrencyLive(this); window.onBatchTuitionFeeChange();" placeholder="VD: 500.000" class="w-full border border-blue-400 rounded-lg px-2.5 py-1.5 text-xs font-extrabold text-right text-red-600 bg-white outline-none">
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 mb-1">🗓️ Các tháng mặc định trên phiếu:</label>
+                            <select id="batchTuitionMonthMode" onchange="window.onBatchBaseMonthOrModeChange()" class="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-xs font-bold text-gray-800 bg-white outline-none">
+                                <option value="debt_and_current">Các tháng đang nợ + Tháng mốc</option>
+                                <option value="only_current">Chỉ hiển thị Tháng mốc đang chọn</option>
+                                <option value="only_debt">Chỉ hiển thị các tháng đang nợ</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 mb-1">📄 Chế độ dàn trang khi bấm In:</label>
+                            <select id="batchTuitionPrintBreakMode" class="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-xs font-bold text-gray-800 bg-white outline-none">
+                                <option value="1perpage">1 phiếu / 1 trang A4 (Rõ nét)</option>
+                                <option value="2perpage">2 phiếu / 1 trang A4 (Tiết kiệm giấy)</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- KHỐI 2: CHẾ ĐỘ LỰA CHỌN THEO CÂU LẠC BỘ & DANH SÁCH VÕ SINH -->
+                <div class="bg-white p-3.5 rounded-xl border border-gray-200 shadow-sm flex-1 flex flex-col min-h-0 space-y-2.5" style="min-height: 340px;">
+                    <div class="flex flex-wrap justify-between items-center gap-2 border-b border-gray-200 pb-2">
+                        <div>
+                            <span class="text-xs font-extrabold text-gray-800 uppercase">2. Lựa chọn theo Câu lạc bộ & Võ sinh</span>
+                            <span id="batchTuitionEligibleCountBadge" class="ml-1.5 bg-red-100 text-red-700 border border-red-200 text-xs font-extrabold px-2 py-0.5 rounded-full">0 võ sinh</span>
+                        </div>
+                        <div class="flex gap-1.5">
+                            <button type="button" onclick="window.toggleAllBatchTuitionStudents(true)" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-2.5 py-1 rounded shadow-sm">
+                                ☑️ Chọn tất cả
+                            </button>
+                            <button type="button" onclick="window.toggleAllBatchTuitionStudents(false)" class="bg-gray-200 hover:bg-gray-300 text-gray-800 text-xs font-bold px-2.5 py-1 rounded">
+                                Bỏ chọn
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- BỘ NÚT CHỌN NHANH THEO CÂU LẠC BỘ -->
+                    <div class="bg-blue-50 p-2.5 rounded-lg border border-blue-200">
+                        <div class="text-xs font-extrabold text-blue-900 mb-1.5 flex items-center justify-between">
+                            <span>🏟️ Bấm chọn nhanh Câu Lạc Bộ:</span>
+                            <span id="batchSelectedClubLabel" class="text-red-600 font-extrabold">Tất cả CLB</span>
+                        </div>
+                        <div id="batchTuitionClubChipsContainer" class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto"></div>
+                    </div>
+
+                    <!-- Bộ lọc chi tiết: CLB + Trạng thái đóng học phí + Cấp đai -->
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <select id="batchTuitionFilterClub" onchange="window.onBatchClubSelectChange(this.value)" class="border border-blue-400 rounded-md px-2 py-1.5 text-xs font-bold text-blue-800 bg-blue-50 outline-none">
+                            <option value="All">- Tất cả CLB -</option>
+                        </select>
+                        <select id="batchTuitionFilterStatus" onchange="window.refreshBatchTuitionStudentList(true)" class="border border-red-300 rounded-md px-2 py-1.5 text-xs font-bold text-red-700 bg-red-50 outline-none">
+                            <option value="unpaid_month">❌ Chưa đóng tháng mốc</option>
+                            <option value="unpaid_any">⚠️ Có nợ học phí cộng dồn</option>
+                            <option value="All">📋 Tất cả võ sinh đang học</option>
+                        </select>
+                        <select id="batchTuitionFilterBelt" onchange="window.refreshBatchTuitionStudentList(true)" class="border border-gray-300 rounded-md px-2 py-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 outline-none">
+                            <option value="All">- Tất cả Cấp đai -</option>
+                        </select>
+                    </div>
+
+                    <div>
+                        <input type="text" id="batchTuitionSearchName" oninput="window.refreshBatchTuitionStudentList(false)" placeholder="🔍 Tìm nhanh tên võ sinh trong CLB..." class="w-full border border-gray-300 rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-red-500">
+                    </div>
+
+                    <!-- Danh sách võ sinh có Checkbox -->
+                    <div id="batchTuitionChecklistContainer" class="flex-1 overflow-y-auto divide-y divide-gray-100 border border-gray-200 rounded-lg bg-gray-50 max-h-64"></div>
+                </div>
+
+            </div>
+
+            <!-- CỘT PHẢI (7 CỘT): XEM TRƯỚC & CHỈNH SỬA TRỰC TIẾP TRÊN TỪNG PHIẾU -->
+            <div class="lg:col-span-7 bg-gray-200 flex flex-col min-h-0 overflow-hidden">
+                <div class="bg-white px-4 py-2.5 border-b border-gray-300 flex flex-wrap justify-between items-center gap-2 flex-shrink-0">
+                    <span class="text-xs font-extrabold text-gray-700 uppercase">
+                        👁️ Xem trước & Chỉnh sửa từng phiếu (<span id="batchTuitionPreviewCountText" class="text-red-600">0</span> phiếu)
+                    </span>
+                    <span class="text-xs text-blue-700 font-semibold">💡 Mẹo: Bạn có thể sửa tiền hoặc bấm dấu × xóa tháng trực tiếp trên từng phiếu</span>
+                </div>
+                <div id="batchTuitionPreviewScrollArea" class="flex-1 overflow-y-auto p-4 sm:p-6"></div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<script type="module">
+    import { getApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+    import { getDatabase, ref, onValue } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+
+    const app = getApp();
+    const db = getDatabase(app);
+
+    const defaultBatchClubLogoSVG = "data:image/svg+xml;utf8," + encodeURIComponent(`
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 350 350">
+        <g transform="translate(25, 0)">
+            <polygon points="150,12 275,65 255,250 150,335 45,250 25,65" fill="#0f0f0f" stroke="#dc2626" stroke-width="8"/>
+            <rect x="20" y="145" width="260" height="86" rx="10" fill="#0a0a0a" stroke="#a3a3a3" stroke-width="4"/>
+            <text x="150" y="192" font-family="Arial, sans-serif" font-size="42" font-weight="900" fill="#ffffff" text-anchor="middle">VĨ HỒ</text>
+            <text x="150" y="219" font-family="Arial, sans-serif" font-size="22" font-weight="900" fill="#ffffff" text-anchor="middle">TAEKWONDO</text>
+        </g>
+    </svg>`);
+
+    const defaultBatchQRPlaceholderSVG = "data:image/svg+xml;utf8," + encodeURIComponent(`
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+        <rect width="200" height="200" fill="#ffffff" stroke="#e5e7eb" stroke-width="4"/>
+        <rect x="16" y="16" width="52" height="52" fill="none" stroke="#111827" stroke-width="8"/>
+        <rect x="30" y="30" width="24" height="24" fill="#111827"/>
+        <rect x="132" y="16" width="52" height="52" fill="none" stroke="#111827" stroke-width="8"/>
+        <rect x="146" y="30" width="24" height="24" fill="#111827"/>
+        <rect x="16" y="132" width="52" height="52" fill="none" stroke="#111827" stroke-width="8"/>
+        <rect x="30" y="146" width="24" height="24" fill="#111827"/>
+        <text x="100" y="102" font-family="Arial, sans-serif" font-size="13" font-weight="bold" fill="#dc2626" text-anchor="middle">Bấm Cài đặt QR</text>
+        <text x="100" y="120" font-family="Arial, sans-serif" font-size="11" fill="#4b5563" text-anchor="middle">để tải mã QR NH</text>
+    </svg>`);
+
+    let batchStudentsData = [];
+    let selectedBatchTuitionIndices = new Set();
+    let masterStudentSTTMap = {};
+    // Lưu trạng thái tùy chỉnh riêng trên từng phiếu: { [studentIdx]: { unitFee: number, isCustomFee: boolean, months: string[], defaultMonths: string[] } }
+    let perSlipCustomState = {};
+
+    let batchPaymentConfig = JSON.parse(localStorage.getItem('clubPaymentConfig') || 'null') || {
+        qrImage: "",
+        bankInfo: "Ngân hàng: (Bấm Cài đặt QR để nhập)\nSố TK: ...\nChủ TK: CLB TAEKWONDO VĨ HỒ",
+        coachName: "VĨ HỒ",
+        coachPhone: "090..."
+    };
+
+    function parseBatchRawNumber(val) {
+        if (val === undefined || val === null || val === "") return 0;
+        const digits = val.toString().replace(/\D/g, '');
+        return digits ? parseInt(digits, 10) : 0;
+    }
+
+    function formatBatchNumberInput(val) {
+        if (val === undefined || val === null || val === "") return "";
+        const digits = val.toString().replace(/\D/g, '');
+        if (!digits) return "";
+        const num = parseInt(digits, 10);
+        return num === 0 ? "" : num.toLocaleString('vi-VN');
+    }
+
+    function formatBatchMoney(num) {
+        return parseBatchRawNumber(num).toLocaleString('vi-VN') + 'đ';
+    }
+
+    function formatBatchVNDate(dateStr) {
+        if (!dateStr) return 'Chưa cập nhật';
+        const parts = dateStr.split('-');
+        return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : dateStr;
+    }
+
+    function removeBatchTones(str) {
+        if (!str) return "";
+        return str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase().trim();
+    }
+
+    function toBatchCompactNoToneUpper(str) {
+        if (!str) return "";
+        return removeBatchTones(str).replace(/[^a-z0-9]/gi, '').toUpperCase();
+    }
+
+    // Tính STT chuẩn của từng võ sinh trong danh sách tổng (sắp xếp theo Tên A-Z giống hệt bảng chính)
+    function rebuildMasterStudentSTTMap() {
+        const validList = [];
+        for (let i = 0; i < batchStudentsData.length; i++) {
+            const st = batchStudentsData[i];
+            if (!st || !st.name) continue;
+            const upperName = st.name.toString().toUpperCase().trim();
+            const parts = upperName.split(/\s+/);
+            const firstName = parts[parts.length - 1] || "";
+            validList.push({ originalIndex: i, firstName, upperName });
+        }
+        validList.sort((a, b) => {
+            const cmp = a.firstName.localeCompare(b.firstName, 'vi', { sensitivity: 'base' });
+            return cmp !== 0 ? cmp : a.upperName.localeCompare(b.upperName, 'vi', { sensitivity: 'base' });
+        });
+        masterStudentSTTMap = {};
+        validList.forEach((item, idx) => {
+            masterStudentSTTMap[item.originalIndex] = idx + 1;
+        });
+    }
+
+    function getBatchLatestLearnStatus(student) {
+        if (!student || !student.dailyData) return "Đang học";
+        const keys = Object.keys(student.dailyData).sort();
+        if (keys.length === 0) return "Đang học";
+        return student.dailyData[keys[keys.length - 1]].status || "Đang học";
+    }
+
+    function getBatchUnpaidMonthsList(student, targetEndMonth) {
+        const now = new Date();
+        const currentRealMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        const endMonth = (targetEndMonth && targetEndMonth > currentRealMonth) ? targetEndMonth : (targetEndMonth || currentRealMonth);
+        const startMonth = (student.startDate && student.startDate.length >= 7) ? student.startDate.slice(0, 7) : endMonth;
+
+        if (startMonth > endMonth) return [];
+
+        let [curY, curM] = startMonth.split('-').map(Number);
+        let [endY, endM] = endMonth.split('-').map(Number);
+        if (isNaN(curY) || isNaN(curM)) return [];
+
+        const unpaidMonths = [];
+        let safetyCounter = 0;
+        while ((curY < endY || (curY === endY && curM <= endM)) && safetyCounter < 120) {
+            safetyCounter++;
+            const mStr = `${curY}-${String(curM).padStart(2, '0')}`;
+            const mStatus = (student.tuition && student.tuition[mStr] && student.tuition[mStr].status) ? student.tuition[mStr].status : "Chưa đóng";
+            if (mStatus !== "Đã đóng" && mStatus !== "Tạm nghỉ") {
+                unpaidMonths.push(mStr);
+            }
+            if (++curM > 12) { curM = 1; curY++; }
+        }
+        return unpaidMonths;
+    }
+
+    function computeDefaultMonthsForStudent(student, baseMonth) {
+        const modeEl = document.getElementById('batchTuitionMonthMode');
+        const mode = modeEl ? modeEl.value : 'debt_and_current';
+        const unpaidMonths = getBatchUnpaidMonthsList(student, baseMonth);
+
+        if (mode === 'only_current') {
+            return [baseMonth];
+        }
+        if (mode === 'only_debt') {
+            return unpaidMonths.length > 0 ? [...unpaidMonths] : [baseMonth];
+        }
+        const mStatus = (student.tuition && student.tuition[baseMonth] && student.tuition[baseMonth].status) ? student.tuition[baseMonth].status : "Chưa đóng";
+        if (mStatus !== "Đã đóng" && mStatus !== "Tạm nghỉ") {
+            const setM = new Set([...unpaidMonths, baseMonth]);
+            return Array.from(setM).sort();
+        }
+        return unpaidMonths.length > 0 ? [...unpaidMonths] : [baseMonth];
+    }
+
+    // Khởi tạo hoặc lấy trạng thái riêng của từng phiếu võ sinh
+    function ensureSlipState(studentIdx) {
+        const student = batchStudentsData[studentIdx];
+        const baseMonth = document.getElementById('batchTuitionBaseMonth')?.value || new Date().toISOString().slice(0, 7);
+        const globalDefaultFee = parseBatchRawNumber(document.getElementById('batchTuitionDefaultFee')?.value || "500000");
+
+        if (!perSlipCustomState[studentIdx]) {
+            const defMonths = student ? computeDefaultMonthsForStudent(student, baseMonth) : [baseMonth];
+            perSlipCustomState[studentIdx] = {
+                unitFee: globalDefaultFee,
+                isCustomFee: false,
+                months: [...defMonths],
+                defaultMonths: [...defMonths]
+            };
+        }
+        return perSlipCustomState[studentIdx];
+    }
+
+    // Đặt lại tất cả các phiếu về mặc định khi đổi Tháng mốc / Chế độ tháng / Bấm nút Đặt lại
+    window.onBatchBaseMonthOrModeChange = function() {
+        const baseMonth = document.getElementById('batchTuitionBaseMonth')?.value || new Date().toISOString().slice(0, 7);
+        const globalDefaultFee = parseBatchRawNumber(document.getElementById('batchTuitionDefaultFee')?.value || "500000");
+
+        Object.keys(perSlipCustomState).forEach(idx => {
+            const st = batchStudentsData[idx];
+            if (!st) return;
+            const defMonths = computeDefaultMonthsForStudent(st, baseMonth);
+            perSlipCustomState[idx].months = [...defMonths];
+            perSlipCustomState[idx].defaultMonths = [...defMonths];
+            if (!perSlipCustomState[idx].isCustomFee) {
+                perSlipCustomState[idx].unitFee = globalDefaultFee;
+            }
+        });
+        window.refreshBatchTuitionStudentList(false);
+    };
+
+    window.resetAllBatchSlipsCustomState = function() {
+        perSlipCustomState = {};
+        window.refreshBatchTuitionStudentList(false);
+    };
+
+    // Đặt lại 1 phiếu riêng lẻ về các tháng và số tiền mặc định
+    window.resetSingleSlipState = function(studentIdx) {
+        delete perSlipCustomState[studentIdx];
+        ensureSlipState(studentIdx);
+        refreshSingleSlipCardDOM(studentIdx);
+    };
+
+    // Xóa 1 tháng trực tiếp trên phiếu báo học phí của võ sinh
+    window.removeBatchSlipMonth = function(studentIdx, monthToRemove) {
+        const state = ensureSlipState(studentIdx);
+        state.months = state.months.filter(m => m !== monthToRemove);
+        refreshSingleSlipCardDOM(studentIdx);
+    };
+
+    // Sửa trực tiếp số tiền học phí / 1 tháng trên từng phiếu báo (vẫn tự động nhân với số tháng thực tế còn lại)
+    window.handleSlipUnitFeeDirectInput = function(studentIdx, inputEl) {
+        const digits = inputEl.value.replace(/\D/g, '');
+        inputEl.value = digits ? parseInt(digits, 10).toLocaleString('vi-VN') : '';
+
+        const state = ensureSlipState(studentIdx);
+        state.unitFee = digits ? parseInt(digits, 10) : 0;
+        state.isCustomFee = true;
+
+        const monthCount = state.months.length;
+        const totalMoney = state.unitFee * monthCount;
+        const totalFormatted = `${formatBatchMoney(totalMoney)} (${monthCount} tháng)`;
+
+        const totalEl = document.getElementById(`batch-slip-total-text-${studentIdx}`);
+        if (totalEl) totalEl.innerText = totalFormatted;
+        const unitLabelEl = document.getElementById(`batch-slip-unit-calc-${studentIdx}`);
+        if (unitLabelEl) unitLabelEl.innerText = `${formatBatchMoney(state.unitFee)}/tháng × ${monthCount} tháng`;
+    };
+
+    function refreshSingleSlipCardDOM(studentIdx) {
+        const cardEl = document.getElementById(`preview-batch-tuition-slip-${studentIdx}`);
+        if (!cardEl || !batchStudentsData[studentIdx]) return;
+        cardEl.outerHTML = buildBatchTuitionSlipHTML(batchStudentsData[studentIdx], studentIdx, false, false);
+    }
+
+    // ================= NÂNG CẤP LUÔN CỬA SỔ PHIẾU BÁO ĐƠN LẺ (#tuitionNoticeModal) =================
+    let singleModalCurrentIdx = null;
+
+    function enhanceSingleTuitionSlipModal() {
+        const origOpen = window.openTuitionNoticeModal;
+        const origUpdate = window.updateTuitionNoticePreview;
+
+        if (typeof origOpen === 'function' && !window._singleSlipEnhanced) {
+            window._singleSlipEnhanced = true;
+
+            window.openTuitionNoticeModal = function(studentIdx, contextTab = null) {
+                singleModalCurrentIdx = studentIdx;
+                origOpen(studentIdx, contextTab);
+                window.updateTuitionNoticePreview();
+            };
+
+            window.removeSingleModalMonth = function(monthKey) {
+                const cb = document.querySelector(`.notice-month-cb[value="${monthKey}"]`);
+                if (cb) {
+                    cb.checked = false;
+                    window.updateTuitionNoticePreview();
+                }
+            };
+
+            window.handleDirectSingleSlipFeeInput = function(inputEl) {
+                window.formatCurrencyLive(inputEl);
+                const mainFeeInput = document.getElementById('noticeFeePerMonthInput');
+                if (mainFeeInput) {
+                    mainFeeInput.value = inputEl.value;
+                }
+                window.updateTuitionNoticePreview();
+            };
+
+            window.updateTuitionNoticePreview = function() {
+                origUpdate();
+                if (singleModalCurrentIdx === null || !batchStudentsData[singleModalCurrentIdx]) return;
+
+                // 1. Gắn STT góc phải trên cùng của phiếu đơn lẻ trùng với STT danh sách tổng
+                const headerFlex = document.querySelector('#printableTuitionSlip > div.flex.items-center.gap-5');
+                if (headerFlex) {
+                    let sttBox = document.getElementById('singleSlipMasterSTTBox');
+                    if (!sttBox) {
+                        sttBox = document.createElement('div');
+                        sttBox.id = 'singleSlipMasterSTTBox';
+                        sttBox.className = 'self-start text-right flex-shrink-0 ml-auto';
+                        headerFlex.appendChild(sttBox);
+                    }
+                    const masterSTT = masterStudentSTTMap[singleModalCurrentIdx] || (singleModalCurrentIdx + 1);
+                    sttBox.innerHTML = `<div class="text-base font-extrabold text-gray-900 uppercase whitespace-nowrap">STT: ${masterSTT}</div>`;
+                }
+
+                // 2. Thêm nút xóa (×) vào từng tháng trong Chi tiết Tháng Thông Báo Học Phí của phiếu đơn lẻ
+                const selectedMonths = Array.from(document.querySelectorAll('.notice-month-cb:checked')).map(cb => cb.value);
+                const monthsContainer = document.getElementById('slipSelectedMonthsBadges');
+                if (monthsContainer && selectedMonths.length > 0) {
+                    monthsContainer.innerHTML = selectedMonths.map(m => {
+                        const [y, mm] = m.split('-');
+                        return `<span class="month-pill-box">
+                            <span class="month-pill-text">Tháng ${mm}/${y}</span>
+                            <button type="button" onclick="window.removeSingleModalMonth('${m}')" title="Xóa tháng này khỏi phiếu báo" class="no-print-capture month-remove-btn">&times;</button>
+                        </span>`;
+                    }).join('');
+                }
+
+                // 3. Cho phép sửa trực tiếp học phí trên phiếu đơn lẻ & luôn tự động nhân với số tháng thực tế
+                const unitFee = parseBatchRawNumber(document.getElementById('noticeFeePerMonthInput')?.value);
+                const totalMoney = unitFee * selectedMonths.length;
+                const totalFormatted = formatBatchMoney(totalMoney);
+
+                const quickTotalEl = document.getElementById('noticeQuickTotalText');
+                if (quickTotalEl) quickTotalEl.innerText = totalFormatted;
+                const slipTotalEl = document.getElementById('slipTotalMoney');
+                if (slipTotalEl) slipTotalEl.innerText = `${totalFormatted} (${selectedMonths.length} tháng)`;
+
+                // Gắn thanh sửa trực tiếp số tiền ngay trên phiếu đơn lẻ (tự ẩn khi chụp ảnh / in)
+                const sectionII = monthsContainer ? monthsContainer.parentElement : null;
+                if (sectionII) {
+                    let inlineFeeBox = document.getElementById('singleSlipInlineFeeBox');
+                    if (!inlineFeeBox) {
+                        inlineFeeBox = document.createElement('div');
+                        inlineFeeBox.id = 'singleSlipInlineFeeBox';
+                        inlineFeeBox.className = 'no-print-capture flex flex-wrap items-center justify-between gap-2 bg-white px-3 py-2 rounded-lg border border-red-200 mb-3';
+                        sectionII.insertBefore(inlineFeeBox, monthsContainer.nextSibling);
+                    }
+                    const activeEl = document.activeElement;
+                    const isTypingHere = activeEl && activeEl.id === 'singleSlipDirectFeeInput';
+                    if (!isTypingHere) {
+                        inlineFeeBox.innerHTML = `
+                            <span class="text-xs font-bold text-gray-700">✏️ Sửa trực tiếp học phí / 1 tháng trên phiếu:</span>
+                            <div class="flex items-center gap-1.5">
+                                <input id="singleSlipDirectFeeInput" type="text" inputmode="numeric" value="${formatBatchNumberInput(unitFee)}" oninput="window.handleDirectSingleSlipFeeInput(this)" class="w-28 text-right border border-red-400 rounded px-2 py-1 text-xs font-extrabold text-red-600 bg-red-50 outline-none focus:border-red-700">
+                                <span id="singleSlipDirectFeeCalc" class="text-xs font-bold text-gray-600">VNĐ × ${selectedMonths.length} tháng</span>
+                            </div>
+                        `;
+                    } else {
+                        const calcSpan = document.getElementById('singleSlipDirectFeeCalc');
+                        if (calcSpan) calcSpan.innerText = `VNĐ × ${selectedMonths.length} tháng`;
+                    }
+                }
+            };
+        }
+    }
+
+    // Tự động thêm nút "In Phiếu Báo Học Phí" lên Thanh Menu, Tab Học Phí (Kế toán) và Tab Tổng Hợp (Admin)
+    function injectBatchTuitionButtons() {
+        const navBar = document.querySelector('nav.flex.space-x-6.overflow-x-auto');
+        if (navBar && !document.getElementById('nav-batchtuition-btn')) {
+            const navBtn = document.createElement('button');
+            navBtn.id = 'nav-batchtuition-btn';
+            navBtn.type = 'button';
+            navBtn.onclick = () => window.openBatchTuitionModal();
+            navBtn.className = 'hidden text-gray-500 hover:text-red-600 py-3.5 px-2 text-sm font-bold whitespace-nowrap flex items-center gap-1.5';
+            navBtn.innerHTML = `<span>🧾 In Phiếu Học Phí (Theo CLB)</span>`;
+            const trashTab = document.getElementById('nav-trash');
+            if (trashTab) {
+                navBar.insertBefore(navBtn, trashTab);
+            } else {
+                navBar.appendChild(navBtn);
+            }
+        }
+
+        const adminToolbar = document.querySelector('#admin .flex.flex-wrap.gap-1\\.5.items-center.w-full.xl\\:w-auto.justify-end');
+        if (adminToolbar && !document.getElementById('btnOpenBatchTuitionAdmin')) {
+            const btn = document.createElement('button');
+            btn.id = 'btnOpenBatchTuitionAdmin';
+            btn.type = 'button';
+            btn.onclick = () => window.openBatchTuitionModal('admin');
+            btn.className = 'bg-red-600 text-white px-3 py-1.5 rounded-md text-xs font-extrabold hover:bg-red-700 shadow-sm flex items-center gap-1';
+            btn.title = 'In hàng loạt phiếu thông báo học phí theo Câu lạc bộ';
+            btn.innerHTML = `🧾 In Phiếu Báo Học Phí (Theo CLB)`;
+            adminToolbar.insertBefore(btn, adminToolbar.firstChild);
+        }
+
+        const accToolbar = document.querySelector('#hocphi .flex.flex-wrap.gap-1\\.5.w-full.lg\\:w-auto.justify-end');
+        if (accToolbar && !document.getElementById('btnOpenBatchTuitionAcc')) {
+            const btnAcc = document.createElement('button');
+            btnAcc.id = 'btnOpenBatchTuitionAcc';
+            btnAcc.type = 'button';
+            btnAcc.onclick = () => window.openBatchTuitionModal('hocphi');
+            btnAcc.className = 'bg-red-600 text-white px-3 py-1.5 rounded-md text-xs font-extrabold hover:bg-red-700 shadow-sm flex items-center gap-1';
+            btnAcc.title = 'In hàng loạt phiếu thông báo học phí theo Câu lạc bộ';
+            btnAcc.innerHTML = `🧾 In Phiếu Học Phí (Theo CLB)`;
+            accToolbar.insertBefore(btnAcc, accToolbar.firstChild);
+        }
+
+        updateBatchTuitionButtonVisibility();
+        enhanceSingleTuitionSlipModal();
+    }
+
+    function updateBatchTuitionButtonVisibility() {
+        const role = localStorage.getItem('currentRole');
+        const navBtn = document.getElementById('nav-batchtuition-btn');
+        const qrBtn = document.getElementById('btnBatchTuitionOpenQRSettings');
+        if (navBtn) navBtn.classList.toggle('hidden', role !== 'Admin' && role !== 'Kế Toán');
+        if (qrBtn) qrBtn.classList.toggle('hidden', role !== 'Admin');
+    }
+
+    const prevApplyRoleForTuition = window.applyRole;
+    if (typeof prevApplyRoleForTuition === 'function') {
+        window.applyRole = function(...args) {
+            const res = prevApplyRoleForTuition.apply(this, args);
+            injectBatchTuitionButtons();
+            updateBatchTuitionButtonVisibility();
+            return res;
+        };
+    }
+
+    // Đồng bộ dữ liệu từ Firebase
+    onValue(ref(db, 'students'), (snapshot) => {
+        if (!snapshot.exists()) {
+            batchStudentsData = [];
+        } else {
+            const raw = snapshot.val();
+            batchStudentsData = Array.isArray(raw) ? raw : Object.values(raw);
+        }
+        rebuildMasterStudentSTTMap();
+        const modal = document.getElementById('batchTuitionModal');
+        if (modal && !modal.classList.contains('hidden')) {
+            window.refreshBatchTuitionStudentList(false);
+        }
+    });
+
+    onValue(ref(db, 'paymentConfig'), (snapshot) => {
+        if (snapshot.exists() && snapshot.val()) {
+            batchPaymentConfig = { ...batchPaymentConfig, ...snapshot.val() };
+            localStorage.setItem('clubPaymentConfig', JSON.stringify(batchPaymentConfig));
+            const modal = document.getElementById('batchTuitionModal');
+            if (modal && !modal.classList.contains('hidden')) {
+                window.renderBatchTuitionPreviews();
+            }
+        }
+    });
+
+    // Mở Modal In Phiếu Báo Học Phí Hàng Loạt
+    window.openBatchTuitionModal = function(sourceTab = null) {
+        const role = localStorage.getItem('currentRole');
+        if (role !== 'Admin' && role !== 'Kế Toán') {
+            return alert("Chỉ Admin và Kế Toán mới có quyền in Phiếu Thông Báo Học Phí!");
+        }
+        updateBatchTuitionButtonVisibility();
+        rebuildMasterStudentSTTMap();
+
+        const savedPayCfg = JSON.parse(localStorage.getItem('clubPaymentConfig') || 'null');
+        if (savedPayCfg) batchPaymentConfig = { ...batchPaymentConfig, ...savedPayCfg };
+
+        const nowMonth = new Date().toISOString().slice(0, 7);
+        const refMonthId = sourceTab === 'hocphi' ? 'accMonth' : 'adminMonth';
+        const refMonthVal = document.getElementById(refMonthId)?.value || nowMonth;
+        document.getElementById('batchTuitionBaseMonth').value = refMonthVal;
+
+        const savedFee = localStorage.getItem('lastUsedNoticeFee') || "500000";
+        const digits = savedFee.toString().replace(/\D/g, '');
+        document.getElementById('batchTuitionDefaultFee').value = digits ? parseInt(digits, 10).toLocaleString('vi-VN') : "500.000";
+
+        perSlipCustomState = {};
+
+        const clubs = Array.from(new Set(batchStudentsData.map(s => s && s.club).filter(Boolean))).sort();
+        const clubSelect = document.getElementById('batchTuitionFilterClub');
+        clubSelect.innerHTML = `<option value="All">- Tất cả CLB -</option>` + clubs.map(c => `<option value="${c}">${c}</option>`).join('');
+
+        const externalClubId = sourceTab === 'hocphi' ? 'filterAccClub' : 'filterAdminClub';
+        const externalClubVal = document.getElementById(externalClubId)?.value || 'All';
+        if (clubs.includes(externalClubVal)) {
+            clubSelect.value = externalClubVal;
+        } else {
+            clubSelect.value = 'All';
+        }
+
+        const beltLevels = ["Cấp 10", "Cấp 9", "Cấp 8", "Cấp 7", "Cấp 6", "Cấp 5", "Cấp 4", "Cấp 3", "Cấp 2", "Cấp 1", "1 Đẳng", "2 Đẳng", "3 Đẳng", "4 Đẳng", "5 Đẳng", "6 Đẳng"];
+        const beltSelect = document.getElementById('batchTuitionFilterBelt');
+        beltSelect.innerHTML = `<option value="All">- Tất cả Cấp đai -</option>` + beltLevels.map(b => `<option value="${b}">${b}</option>`).join('');
+
+        renderClubQuickChips(clubs, clubSelect.value);
+        window.refreshBatchTuitionStudentList(true);
+        window.toggleModal('batchTuitionModal', 'open');
+    };
+
+    function renderClubQuickChips(clubs, activeClub) {
+        const chipContainer = document.getElementById('batchTuitionClubChipsContainer');
+        const labelEl = document.getElementById('batchSelectedClubLabel');
+        if (labelEl) labelEl.innerText = activeClub === 'All' ? 'Tất cả CLB' : activeClub;
+        if (!chipContainer) return;
+
+        const allActiveCount = batchStudentsData.filter(s => s && s.name && getBatchLatestLearnStatus(s) !== 'Nghỉ luôn').length;
+        let chipsHtml = `
+            <button type="button" onclick="window.onBatchClubSelectChange('All')" class="club-chip-btn ${activeClub === 'All' ? 'active' : 'bg-white text-blue-800 border-blue-300 hover:bg-blue-100'} text-xs font-bold px-2.5 py-1 rounded-full border shadow-sm">
+                Tất cả CLB (${allActiveCount})
+            </button>
+        `;
+
+        clubs.forEach(clubName => {
+            const countInClub = batchStudentsData.filter(s => s && s.name && getBatchLatestLearnStatus(s) !== 'Nghỉ luôn' && s.club === clubName).length;
+            const isSelected = activeClub === clubName;
+            const safeClubAttr = clubName.replace(/'/g, "\\'");
+            chipsHtml += `
+                <button type="button" onclick="window.onBatchClubSelectChange('${safeClubAttr}')" class="club-chip-btn ${isSelected ? 'active' : 'bg-white text-gray-800 border-gray-300 hover:bg-red-50'} text-xs font-bold px-2.5 py-1 rounded-full border shadow-sm">
+                    ${clubName} (${countInClub})
+                </button>
+            `;
+        });
+
+        chipContainer.innerHTML = chipsHtml;
+    }
+
+    window.onBatchClubSelectChange = function(clubVal) {
+        const clubSelect = document.getElementById('batchTuitionFilterClub');
+        if (clubSelect && clubSelect.value !== clubVal) {
+            clubSelect.value = clubVal;
+        }
+        const clubs = Array.from(new Set(batchStudentsData.map(s => s && s.club).filter(Boolean))).sort();
+        renderClubQuickChips(clubs, clubVal);
+        window.refreshBatchTuitionStudentList(true);
+    };
+
+    // Khi sửa mức học phí mặc định ở cột trái: cập nhật các phiếu chưa bị sửa riêng
+    window.onBatchTuitionFeeChange = function() {
+        const rawFee = parseBatchRawNumber(document.getElementById('batchTuitionDefaultFee').value);
+        if (rawFee > 0) {
+            localStorage.setItem('lastUsedNoticeFee', String(rawFee));
+        }
+        Object.keys(perSlipCustomState).forEach(idx => {
+            if (!perSlipCustomState[idx].isCustomFee) {
+                perSlipCustomState[idx].unitFee = rawFee;
+            }
+        });
+        window.renderBatchTuitionPreviews();
+    };
+
+    function getFilteredBatchTuitionIndices() {
+        const baseMonth = document.getElementById('batchTuitionBaseMonth').value || new Date().toISOString().slice(0, 7);
+        const clubFilter = document.getElementById('batchTuitionFilterClub').value;
+        const statusFilter = document.getElementById('batchTuitionFilterStatus').value;
+        const beltFilter = document.getElementById('batchTuitionFilterBelt').value;
+        const searchName = document.getElementById('batchTuitionSearchName').value.trim();
+
+        const list = [];
+        batchStudentsData.forEach((st, idx) => {
+            if (!st || !st.name) return;
+            if (getBatchLatestLearnStatus(st) === 'Nghỉ luôn') return;
+
+            if (clubFilter !== 'All' && st.club !== clubFilter) return;
+            if (beltFilter !== 'All' && (st.belt || 'Cấp 10') !== beltFilter) return;
+
+            const monthStatus = (st.tuition && st.tuition[baseMonth] && st.tuition[baseMonth].status) ? st.tuition[baseMonth].status : "Chưa đóng";
+            if (statusFilter === 'unpaid_month') {
+                if (monthStatus === 'Đã đóng' || monthStatus === 'Tạm nghỉ') return;
+                if (st.startDate && st.startDate.length >= 7 && st.startDate.slice(0, 7) > baseMonth) return;
+            } else if (statusFilter === 'unpaid_any') {
+                if (getBatchUnpaidMonthsList(st, baseMonth).length === 0) return;
+            }
+
+            if (searchName) {
+                const qNorm = removeBatchTones(searchName);
+                const nameNorm = removeBatchTones(st.name);
+                if (!nameNorm.includes(qNorm) && !st.name.toLowerCase().includes(searchName.toLowerCase())) return;
+            }
+
+            list.push(idx);
+        });
+
+        list.sort((idxA, idxB) => {
+            const sttA = masterStudentSTTMap[idxA] || 999999;
+            const sttB = masterStudentSTTMap[idxB] || 999999;
+            return sttA - sttB;
+        });
+
+        return list;
+    }
+
+    window.refreshBatchTuitionStudentList = function(autoSelectAllFiltered = false) {
+        rebuildMasterStudentSTTMap();
+        const filteredIndices = getFilteredBatchTuitionIndices();
+        if (autoSelectAllFiltered) {
+            selectedBatchTuitionIndices = new Set(filteredIndices);
+        }
+
+        const baseMonth = document.getElementById('batchTuitionBaseMonth').value || new Date().toISOString().slice(0, 7);
+        const container = document.getElementById('batchTuitionChecklistContainer');
+        document.getElementById('batchTuitionEligibleCountBadge').innerText = `${filteredIndices.length} võ sinh`;
+
+        if (filteredIndices.length === 0) {
+            container.innerHTML = `<div class="p-6 text-center text-xs text-gray-500">Không có võ sinh nào trong Câu lạc bộ / bộ lọc hiện tại.</div>`;
+            window.renderBatchTuitionPreviews();
+            return;
+        }
+
+        container.innerHTML = filteredIndices.map((studentIdx) => {
+            const st = batchStudentsData[studentIdx];
+            const masterSTT = masterStudentSTTMap[studentIdx] || (studentIdx + 1);
+            const isChecked = selectedBatchTuitionIndices.has(studentIdx);
+            const unpaidList = getBatchUnpaidMonthsList(st, baseMonth);
+            const debtBadge = unpaidList.length > 0
+                ? `<span class="bg-red-100 text-red-700 border border-red-300 text-xs font-bold px-1.5 py-0.5 rounded">Nợ ${unpaidList.length}T</span>`
+                : `<span class="bg-green-100 text-green-700 border border-green-300 text-xs font-bold px-1.5 py-0.5 rounded">Đủ</span>`;
+
+            return `
+                <label class="flex items-center justify-between px-3 py-2 hover:bg-red-50 cursor-pointer transition ${isChecked ? 'bg-white' : 'opacity-60'}">
+                    <div class="flex items-center gap-2.5 min-w-0 pr-2">
+                        <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="window.toggleSingleBatchTuitionStudent(${studentIdx}, this.checked)" class="rounded text-red-600 focus:ring-0 w-4 h-4 cursor-pointer">
+                        <div class="min-w-0">
+                            <div class="text-xs font-extrabold text-gray-900 uppercase truncate">STT ${masterSTT}. ${st.name}</div>
+                            <div class="text-xs text-gray-600 truncate">CLB: <b class="text-blue-700">${st.club || 'Chưa phân CLB'}</b> • ${st.belt || 'Cấp 10'}</div>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1.5 flex-shrink-0">
+                        ${debtBadge}
+                    </div>
+                </label>
+            `;
+        }).join('');
+
+        window.renderBatchTuitionPreviews();
+    };
+
+    window.toggleSingleBatchTuitionStudent = function(studentIdx, isChecked) {
+        if (isChecked) selectedBatchTuitionIndices.add(studentIdx);
+        else selectedBatchTuitionIndices.delete(studentIdx);
+        window.renderBatchTuitionPreviews();
+    };
+
+    window.toggleAllBatchTuitionStudents = function(selectAll) {
+        const filteredIndices = getFilteredBatchTuitionIndices();
+        if (selectAll) {
+            filteredIndices.forEach(idx => selectedBatchTuitionIndices.add(idx));
+        } else {
+            filteredIndices.forEach(idx => selectedBatchTuitionIndices.delete(idx));
+        }
+        window.refreshBatchTuitionStudentList(false);
+    };
+
+    // Tạo HTML cho từng Phiếu Thông Báo Học Phí (Có STT góc phải trên cùng, Xóa từng tháng, Sửa tiền trực tiếp)
+    function buildBatchTuitionSlipHTML(student, studentIdx, isPrintMode = false, forcePageBreak = false) {
+        const slipState = ensureSlipState(studentIdx);
+        const selectedMonths = slipState.months || [];
+        const unitFee = slipState.unitFee || 0;
+        const totalMoney = unitFee * selectedMonths.length;
+        const masterSTT = masterStudentSTTMap[studentIdx] || (studentIdx + 1);
+
+        const clubLogo = localStorage.getItem('clubLogoBase64') || defaultBatchClubLogoSVG;
+        const qrSrc = batchPaymentConfig.qrImage || defaultBatchQRPlaceholderSVG;
+        const pRole = student.parentRole || 'Ba/Mẹ';
+        const totalFormatted = formatBatchMoney(totalMoney);
+
+        // Danh sách ô tháng màu đỏ (Có nút × để xóa từng tháng khi xem trước)
+        const monthsBadgesHTML = selectedMonths.length === 0
+            ? `<span class="text-sm italic text-red-600 font-semibold">Đã xóa hết các tháng (0 tháng) - Bấm "Khôi phục mặc định" nếu cần lấy lại</span>`
+            : selectedMonths.map(m => {
+                const [y, mm] = m.split('-');
+                const removeBtnHtml = !isPrintMode
+                    ? `<button type="button" onclick="window.removeBatchSlipMonth(${studentIdx}, '${m}')" title="Xóa tháng ${mm}/${y} khỏi phiếu này" class="no-print-capture month-remove-btn">&times;</button>`
+                    : '';
+                return `<span class="month-pill-box"><span class="month-pill-text">Tháng ${mm}/${y}</span>${removeBtnHtml}</span>`;
+            }).join('');
+
+        const hasRemovedMonths = selectedMonths.length !== (slipState.defaultMonths || []).length || slipState.isCustomFee;
+        const restoreMonthsBtnHTML = (!isPrintMode && hasRemovedMonths) ? `
+            <button type="button" onclick="window.resetSingleSlipState(${studentIdx})" class="no-print-capture text-xs font-extrabold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-300 px-2.5 py-0.5 rounded shadow-sm">
+                ↺ Khôi phục mặc định phiếu này
+            </button>
+        ` : '';
+
+        // Ô sửa trực tiếp số tiền học phí của riêng phiếu này (Tự động nhân với số tháng thực tế còn lại)
+        const directFeeEditHTML = !isPrintMode ? `
+            <div class="no-print-capture flex flex-wrap items-center justify-between gap-2 bg-white px-3.5 py-2 rounded-lg border border-red-300 mb-3 shadow-sm">
+                <span class="text-xs font-bold text-gray-700">✏️ Sửa trực tiếp học phí / 1 tháng của phiếu này:</span>
+                <div class="flex items-center gap-1.5">
+                    <input type="text" inputmode="numeric" value="${formatBatchNumberInput(unitFee)}" oninput="window.handleSlipUnitFeeDirectInput(${studentIdx}, this)" class="w-28 text-right border border-red-400 rounded px-2 py-1 text-xs font-extrabold text-red-600 bg-red-50 outline-none focus:border-red-700">
+                    <span id="batch-slip-unit-calc-${studentIdx}" class="text-xs font-extrabold text-gray-700">${formatBatchMoney(unitFee)}/tháng × ${selectedMonths.length} tháng</span>
+                </div>
+            </div>
+        ` : '';
+
+        const compactName = toBatchCompactNoToneUpper(student.name || "VOSINH");
+        const compactClub = toBatchCompactNoToneUpper(student.club === "Chưa phân CLB" ? "CLBVIHO" : (stClubOrDefault(student.club)));
+        const monthLabels = selectedMonths.map(m => {
+            const [y, mm] = m.split('-');
+            return `${mm}/${y}`;
+        }).join(', ');
+        const transferSyntax = `${compactName} - ${compactClub} - HP Thang ${monthLabels || '...'}`;
+
+        const actionBarHtml = !isPrintMode ? `
+            <div class="no-print-capture flex justify-between items-center bg-gray-900 text-white px-4 py-2 rounded-t-xl -mt-7 -mx-7 mb-5 border-b-2 border-red-500">
+                <span class="text-xs font-bold text-yellow-300 uppercase">🧾 STT: ${masterSTT} • ${student.name} (${student.club || 'Chưa phân CLB'})</span>
+                <button type="button" onclick="window.copySingleBatchTuitionSlipImage(${studentIdx}, this)" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold px-3 py-1 rounded shadow transition">
+                    📸 Sao chép ảnh phiếu gửi Zalo
+                </button>
+            </div>
+        ` : '';
+
+        return `
+            <div id="${isPrintMode ? `print-batch-tuition-slip-${studentIdx}` : `preview-batch-tuition-slip-${studentIdx}`}" class="batch-tuition-slip-card ${forcePageBreak ? 'batch-tuition-page-break' : ''}">
+                ${actionBarHtml}
+                
+                <!-- PHẦN 1: HEADER CLB, LOGO & STT Ở GÓC PHẢI TRÊN CÙNG -->
+                <div class="flex items-center gap-5 border-b-2 border-red-600 pb-5 mb-5">
+                    <div style="width: 88px; height: 88px;" class="flex items-center justify-center bg-white rounded-xl p-1 flex-shrink-0">
+                        <img src="${clubLogo}" alt="Logo CLB" class="slip-img-preserve" style="max-width: 84px; max-height: 84px;">
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <div class="text-2xl font-extrabold text-red-600 uppercase whitespace-nowrap leading-tight">CLB TAEKWONDO VĨ HỒ</div>
+                        <div class="text-base font-extrabold text-gray-900 uppercase mt-1 whitespace-nowrap">PHIẾU THÔNG BÁO HỌC PHÍ</div>
+                        <div class="text-xs font-semibold text-gray-500 mt-1">Ngày lập phiếu: ${new Date().toLocaleDateString('vi-VN')}</div>
+                    </div>
+                    <!-- STT GÓC PHẢI TRÊN CÙNG - KÍCH THƯỚC BẰNG CHỮ "PHIẾU THÔNG BÁO HỌC PHÍ" -->
+                    <div class="self-start text-right flex-shrink-0 ml-auto">
+                        <div class="text-base font-extrabold text-gray-900 uppercase whitespace-nowrap">STT: ${masterSTT}</div>
+                    </div>
+                </div>
+
+                <!-- PHẦN 2: THÔNG TIN VÕ SINH & PHỤ HUYNH -->
+                <div class="bg-gray-50 rounded-xl p-5 border border-gray-300 mb-5">
+                    <div class="text-xs font-extrabold text-gray-500 uppercase mb-3 border-b border-gray-200 pb-1.5">
+                        I. Thông tin Hồ sơ Võ sinh & Phụ huynh
+                    </div>
+                    <div class="space-y-3 text-sm">
+                        <div class="flex justify-between items-center border-b border-dashed border-gray-300 pb-2">
+                            <span class="text-gray-600 font-semibold">Họ và tên võ sinh:</span>
+                            <span class="text-base font-extrabold text-gray-900 uppercase">${student.name || ''}</span>
+                        </div>
+                        <div class="grid grid-cols-2 gap-6 border-b border-dashed border-gray-300 pb-2">
+                            <div class="flex justify-between">
+                                <span class="text-gray-600 font-semibold">Giới tính:</span>
+                                <b class="text-gray-900">${student.gender || 'Nam'}</b>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-600 font-semibold">Ngày sinh:</span>
+                                <b class="text-gray-900">${formatBatchVNDate(student.dob)}</b>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-2 gap-6 border-b border-dashed border-gray-300 pb-2">
+                            <div class="flex justify-between">
+                                <span class="text-gray-600 font-semibold">Cấp đai hiện tại:</span>
+                                <b class="text-blue-700 font-extrabold">${student.belt || 'Cấp 10'}</b>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-600 font-semibold">Câu lạc bộ:</span>
+                                <b class="text-gray-900">${student.club || 'Chưa phân CLB'}</b>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-2 gap-6 pt-0.5">
+                            <div class="flex justify-between">
+                                <span class="text-gray-600 font-semibold">Họ tên ${pRole}:</span>
+                                <b class="text-gray-900">${student.parentName || 'Chưa cập nhật'}</b>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-600 font-semibold">SĐT ${pRole}:</span>
+                                <b class="text-red-600 font-extrabold">${student.phone || 'Chưa cập nhật'}</b>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- PHẦN 3: THÁNG THÔNG BÁO HỌC PHÍ (XÓA ĐƯỢC TỪNG THÁNG) & TỔNG TIỀN (SỬA TRỰC TIẾP ĐƯỢC TIỀN) -->
+                <div class="bg-red-50 rounded-xl p-5 border-2 border-red-300 mb-5">
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-2.5">
+                        <div class="text-xs font-extrabold text-red-800 uppercase">
+                            II. Chi tiết Tháng Thông Báo Học Phí:
+                        </div>
+                        ${restoreMonthsBtnHTML}
+                    </div>
+                    <div class="py-1 mb-3 flex flex-wrap items-center">${monthsBadgesHTML}</div>
+                    ${directFeeEditHTML}
+                    <div class="border-t-2 border-red-200 pt-3 flex justify-between items-center">
+                        <span class="text-sm font-extrabold text-gray-800 uppercase">Tổng số tiền học phí cần đóng:</span>
+                        <span id="batch-slip-total-text-${studentIdx}" class="text-xl font-extrabold text-red-600">${totalFormatted} (${selectedMonths.length} tháng)</span>
+                    </div>
+                </div>
+
+                <!-- PHẦN 4: MÃ QR CHUYỂN KHOẢN & THÔNG TIN TÀI KHOẢN NGÂN HÀNG -->
+                <div class="grid grid-cols-12 gap-5 items-stretch bg-gray-50 p-4 rounded-xl border border-gray-300">
+                    <div class="col-span-5 flex flex-col items-center justify-center bg-white p-2.5 rounded-xl border-2 border-red-500 shadow-sm">
+                        <div class="text-xs font-extrabold text-red-700 mb-1.5 uppercase text-center whitespace-nowrap">MÃ QR CHUYỂN KHOẢN</div>
+                        <div style="width: 236px; height: 236px;" class="flex items-center justify-center bg-white">
+                            <img src="${qrSrc}" alt="Mã QR Ngân hàng" class="slip-img-preserve" style="max-width: 232px; max-height: 232px;">
+                        </div>
+                    </div>
+
+                    <div class="col-span-7 flex flex-col justify-between space-y-3 text-sm">
+                        <div class="bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
+                            <div class="text-xs font-extrabold text-gray-800 uppercase pb-2 mb-2.5 border-b border-gray-200">
+                                🏦 Thông tin tài khoản ngân hàng:
+                            </div>
+                            <div class="text-gray-900 whitespace-pre-line leading-relaxed font-semibold text-sm mb-3">${batchPaymentConfig.bankInfo || 'Chưa cài đặt thông tin ngân hàng'}</div>
+                            
+                            <div class="pt-3 border-t border-gray-200">
+                                <div class="text-xs font-extrabold text-gray-600 uppercase mb-2" style="line-height: 1.4;">
+                                    Nội dung chuyển khoản:
+                                </div>
+                                <div class="transfer-syntax-box">
+                                    <span class="transfer-syntax-text">${transferSyntax}</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="bg-yellow-50 p-3.5 rounded-xl border border-yellow-400 space-y-1.5">
+                            <div class="flex justify-between items-center text-sm">
+                                <span class="text-gray-700 font-bold">🥋 HLV Trưởng:</span>
+                                <b class="text-gray-900 font-extrabold uppercase">${batchPaymentConfig.coachName || 'VĨ HỒ'}</b>
+                            </div>
+                            <div class="flex justify-between items-center text-sm">
+                                <span class="text-gray-700 font-bold">📞 SĐT HLV Trưởng:</span>
+                                <b class="text-base font-extrabold text-red-700">${batchPaymentConfig.coachPhone || 'Chưa cập nhật'}</b>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Chú thích chân phiếu -->
+                <div class="w-full text-center text-xs font-medium text-gray-600 italic mt-4 pt-2.5 border-t border-gray-200">
+                    Quý Phụ huynh vui lòng chuyển khoản theo đúng nội dung phía trên.
+                </div>
+                <div class="w-full text-center text-xs font-medium text-gray-600 italic mt-0.5 pt-2.5">
+                    Nếu có sai xót, PH thông tin đến HLV Trưởng ạ !
+                </div>
+            </div>
+        `;
+    }
+
+    function stClubOrDefault(club) {
+        return club || "CLBVIHO";
+    }
+
+    window.renderBatchTuitionPreviews = function() {
+        const previewArea = document.getElementById('batchTuitionPreviewScrollArea');
+        const selectedArr = Array.from(selectedBatchTuitionIndices).filter(idx => batchStudentsData[idx]);
+        selectedArr.sort((idxA, idxB) => (masterStudentSTTMap[idxA] || 999999) - (masterStudentSTTMap[idxB] || 999999));
+
+        document.getElementById('batchTuitionPreviewCountText').innerText = selectedArr.length;
+        document.getElementById('btnPrintBatchTuitionCount').innerText = selectedArr.length;
+
+        if (selectedArr.length === 0) {
+            previewArea.innerHTML = `
+                <div class="bg-white rounded-2xl p-8 text-center border border-gray-300 shadow-sm max-w-lg mx-auto mt-8">
+                    <div class="text-3xl mb-2">🧾</div>
+                    <div class="text-sm font-extrabold text-gray-800 uppercase">Chưa có võ sinh nào được chọn</div>
+                    <p class="text-xs text-gray-500 mt-1">Hãy bấm chọn Câu lạc bộ hoặc tích chọn võ sinh ở cột bên trái để xem trước và in phiếu báo học phí.</p>
+                </div>`;
+            return;
+        }
+
+        previewArea.innerHTML = selectedArr.map(idx => buildBatchTuitionSlipHTML(batchStudentsData[idx], idx, false, false)).join('');
+    };
+
+    // In hàng loạt tất cả Phiếu Báo Học Phí đã chọn (Giữ nguyên số tiền và các tháng đã chỉnh sửa trên từng phiếu)
+    window.printSelectedBatchTuitionSlips = function() {
+        const selectedArr = Array.from(selectedBatchTuitionIndices).filter(idx => batchStudentsData[idx]);
+        selectedArr.sort((idxA, idxB) => (masterStudentSTTMap[idxA] || 999999) - (masterStudentSTTMap[idxB] || 999999));
+
+        if (selectedArr.length === 0) {
+            return alert("Vui lòng chọn ít nhất 1 võ sinh để in Phiếu Thông Báo Học Phí!");
+        }
+
+        const breakMode = document.getElementById('batchTuitionPrintBreakMode').value;
+        const printRoot = document.getElementById('batchTuitionPrintRoot');
+
+        printRoot.innerHTML = selectedArr.map((idx, pos) => {
+            const isLast = pos === selectedArr.length - 1;
+            const shouldBreak = !isLast && (breakMode === '1perpage' || (breakMode === '2perpage' && (pos + 1) % 2 === 0));
+            return buildBatchTuitionSlipHTML(batchStudentsData[idx], idx, true, shouldBreak);
+        }).join('');
+
+        printRoot.classList.remove('hidden');
+        document.body.classList.add('printing-batch-tuition');
+
+        setTimeout(() => {
+            window.print();
+            setTimeout(() => {
+                document.body.classList.remove('printing-batch-tuition');
+                printRoot.classList.add('hidden');
+            }, 500);
+        }, 250);
+    };
+
+    // Sao chép 1 phiếu báo học phí thành hình ảnh gửi Zalo (Tự động ẩn các nút xóa tháng & ô nhập tiền khi chụp ảnh)
+    window.copySingleBatchTuitionSlipImage = async function(studentIdx, btnEl) {
+        const cardEl = document.getElementById(`preview-batch-tuition-slip-${studentIdx}`);
+        if (!cardEl || typeof html2canvas === 'undefined') return;
+
+        const originalLabel = btnEl.innerHTML;
+        btnEl.disabled = true;
+        btnEl.innerHTML = "⏳ Đang tạo ảnh...";
+
+        try {
+            if (document.fonts && document.fonts.ready) {
+                await document.fonts.ready;
+            }
+            const canvas = await html2canvas(cardEl, {
+                scale: 2,
+                backgroundColor: "#ffffff",
+                useCORS: true,
+                logging: false,
+                onclone: (clonedDoc) => {
+                    clonedDoc.querySelectorAll('.no-print-capture').forEach(el => {
+                        el.style.display = 'none';
+                    });
+                    const pillTexts = clonedDoc.querySelectorAll('.month-pill-text');
+                    pillTexts.forEach(el => {
+                        el.style.position = 'relative';
+                        el.style.top = '-5px';
+                    });
+                    const syntaxTexts = clonedDoc.querySelectorAll('.transfer-syntax-text');
+                    syntaxTexts.forEach(el => {
+                        el.style.position = 'relative';
+                        el.style.top = '-4px';
+                    });
+                }
+            });
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+            if (navigator.clipboard && window.ClipboardItem) {
+                await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+                alert(`✅ Đã sao chép ảnh Phiếu Báo Học Phí của võ sinh "${batchStudentsData[studentIdx].name}"!\nBạn có thể mở Zalo và bấm Ctrl+V để gửi ngay.`);
+            } else {
+                const link = document.createElement('a');
+                link.download = `Phieu_Hoc_Phi_${toBatchCompactNoToneUpper(batchStudentsData[studentIdx].name)}.png`;
+                link.href = canvas.toDataURL('image/png');
+                link.click();
+            }
+        } catch (e) {
+            console.error(e);
+            alert("Trình duyệt không hỗ trợ copy trực tiếp, vui lòng dùng nút In để xuất PDF/In giấy.");
+        } finally {
+            btnEl.disabled = false;
+            btnEl.innerHTML = originalLabel;
+        }
+    };
+
+    injectBatchTuitionButtons();
+</script>
+<!-- ================= KẾT THÚC MODULE IN PHIẾU BÁO HỌC PHÍ HÀNG LOẠT ================= -->
 </body>
 </html>
